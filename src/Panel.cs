@@ -112,15 +112,17 @@ namespace Pulp
         protected override void OnHandleCreated(EventArgs e)
         {
             base.OnHandleCreated(e);
-            try
-            {
-                int dark = 1; Native.DwmSetWindowAttribute(Handle, 20, ref dark, 4);           // dark title bar
-                int cap = Theme.Bg.R | (Theme.Bg.G << 8) | (Theme.Bg.B << 16);
-                Native.DwmSetWindowAttribute(Handle, 35, ref cap, 4);                          // title bar matches the window (Win11)
-                int border = Theme.Border.R | (Theme.Border.G << 8) | (Theme.Border.B << 16);
-                Native.DwmSetWindowAttribute(Handle, 34, ref border, 4);                       // border color
-            }
-            catch { }
+            Theme.ApplyTitleBar(Handle, Theme.Bg, Theme.Border);   // title bar matches the window (Win11)
+        }
+
+        // live theme switch (Settings > General > Theme)
+        public void ApplyTheme(Palette before, Color accentBefore)
+        {
+            BackColor = Theme.Bg;
+            search.BackColor = Theme.Field;
+            search.ForeColor = Theme.Text;
+            if (IsHandleCreated) Theme.ApplyTitleBar(Handle, Theme.Bg, Theme.Border);
+            Invalidate(true);
         }
 
         void MakeFonts()
@@ -498,7 +500,7 @@ namespace Pulp
                     var t = ThumbRect();
                     bool big = sbDrag || sbHover;   // grows a little under the mouse, like Windows 11
                     int tw = big ? S(6) : S(3);
-                    Theme.Fill(g, new Rectangle(W - S(4) - tw, t.Y, tw, t.Height), big ? Theme.Sub : Theme.Border, tw / 2f);
+                    Theme.Fill(g, new Rectangle(W - S(4) - tw, t.Y, tw, t.Height), big ? Theme.Sub : Theme.ScrollThumb, tw / 2f);
                 }
             }
 
@@ -509,11 +511,13 @@ namespace Pulp
                 g.FillRectangle(bg, 0, 0, W, ListTop);
                 g.FillRectangle(bg, 0, Ht - FooterH, W, FooterH);
             }
+            Theme.DrawTopLine(g, W, dpi);
 
             // search
             var sf = SearchField;
             Theme.Fill(g, sf, Theme.Field, S(8));
-            if (search.Focused) Theme.Stroke(g, sf, Theme.Border, S(8), Math.Max(1, s));
+            if (search.Focused) Theme.Stroke(g, sf, Theme.FocusEdge, S(8), Math.Max(1, s));
+            else Theme.Edge(g, sf, S(8), s);
             TextRenderer.DrawText(g, Theme.GSearch, fIconSmall, new Rectangle(sf.X + S(8), sf.Y, S(24), sf.Height), Theme.Dim, C);
             IconButton(g, Theme.GMore, MenuButton, "menu", () => app.ShowMainMenu(PointToScreen(new Point(MenuButton.Right - S(4), MenuButton.Bottom))));
 
@@ -527,8 +531,8 @@ namespace Pulp
                 var cr = new Rectangle(cx, cy, cw, ch);
                 string key = "chip:" + i;
                 if (i == filter) Theme.Fill(g, cr, Theme.Accent, ch / 2f);
-                else Theme.Fill(g, cr, hover == key ? Theme.CardHover : Theme.Card, ch / 2f);
-                TextRenderer.DrawText(g, FilterNames[i], f, cr, i == filter ? Color.FromArgb(28, 20, 14) : hover == key ? Theme.Text : Theme.Sub, C);
+                else { Theme.Fill(g, cr, hover == key ? Theme.CardHover : Theme.Card, ch / 2f); Theme.Edge(g, cr, ch / 2f, s); }
+                TextRenderer.DrawText(g, FilterNames[i], f, cr, i == filter ? Theme.Ink : hover == key ? Theme.Text : Theme.Sub, C);
                 int idx = i;
                 AddHit(cr, key, () => SetFilter(idx));
                 cx += cw + S(6);
@@ -541,7 +545,7 @@ namespace Pulp
             int lw = TextRenderer.MeasureText(g, left, fSmall, Size.Empty, TextFormatFlags.NoPadding).Width;
             bool zoomNote = DateTime.UtcNow.Ticks < zoomNoteUntil;
             if (zoomNote) left = "Zoom " + app.S.Zoom + "%" + (app.S.Zoom == Zoom.Normal ? "" : "  ·  Ctrl+0 to reset");
-            TextRenderer.DrawText(g, left, fSmall, fr, zoomNote || app.S.Paused ? Theme.Accent : Theme.Dim, L);
+            TextRenderer.DrawText(g, left, fSmall, fr, zoomNote || app.S.Paused ? Theme.AccentText : Theme.Dim, L);
         }
 
         string TargetName()
@@ -561,7 +565,7 @@ namespace Pulp
             string rowKey = "row:" + it.Id, actPrefix = "act:" + it.Id + ":";
             bool hov = hover == rowKey || (hover != null && hover.StartsWith(actPrefix, StringComparison.Ordinal));
 
-            if (selected) Theme.Fill(g, r, Theme.Card, S(8));
+            if (selected) { Theme.Fill(g, r, Theme.Card, S(8)); Theme.Edge(g, r, S(8), s); }
             else if (hov) Theme.Fill(g, r, Theme.CardSoft, S(8));
             if (selected) Theme.Fill(g, new Rectangle(r.X + S(3), r.Y + S(12), S(3), r.Height - S(24)), Theme.Accent, S(1.5f));
             AddHit(Rectangle.Intersect(r, clip), rowKey, () => app.Use(it, false, false, Target), pt => app.ShowRowMenu(it, PointToScreen(pt)), it);
@@ -578,7 +582,7 @@ namespace Pulp
                 var ib = new Rectangle(x, r.Y + (r.Height - S(36)) / 2, S(36), S(36));
                 Theme.Fill(g, ib, selected ? Theme.IconBgSel : Theme.IconBg, S(7));
                 string glyph = it.Kind == Kind.Link ? Theme.GLink : it.Kind == Kind.Files ? Theme.GFolder : Theme.GText;
-                TextRenderer.DrawText(g, glyph, fIconRow, ib, it.Kind == Kind.Link ? Theme.Accent : Theme.Sub, C);
+                TextRenderer.DrawText(g, glyph, fIconRow, ib, it.Kind == Kind.Link ? Theme.AccentText : Theme.Sub, C);
                 x = ib.Right + S(12);
             }
 
@@ -602,7 +606,7 @@ namespace Pulp
                     var br = new Rectangle(bx, by, bw, bw);
                     string key = actPrefix + a.Item2;
                     if (hover == key) Theme.Fill(g, br, Theme.CardHover, S(6));
-                    Color c = a.Item2 == "pin" && it.Pinned ? Theme.Accent : hover == key ? Theme.Text : Theme.Sub;
+                    Color c = a.Item2 == "pin" && it.Pinned ? Theme.AccentText : hover == key ? Theme.Text : Theme.Sub;
                     TextRenderer.DrawText(g, a.Item1, fIconSmall, br, c, C);
                     AddHit(Rectangle.Intersect(br, clip), key, a.Item3, null, it);
                     bx += bw;
@@ -611,7 +615,7 @@ namespace Pulp
             }
             else if (it.Pinned)
             {
-                TextRenderer.DrawText(g, Theme.GPinned, fIconSmall, new Rectangle(right - S(22), r.Y, S(22), r.Height), Theme.Accent, C);
+                TextRenderer.DrawText(g, Theme.GPinned, fIconSmall, new Rectangle(right - S(22), r.Y, S(22), r.Height), Theme.AccentText, C);
                 right -= S(26);
             }
 
@@ -628,7 +632,7 @@ namespace Pulp
                 // cleaned links get an accent tag; the undo button (hover) copies the original
                 const string tag = "cleaned";
                 int tw = TextRenderer.MeasureText(g, tag, fSmall, Size.Empty, TextFormatFlags.NoPadding | TextFormatFlags.SingleLine).Width;
-                TextRenderer.DrawText(g, tag, fSmall, new Rectangle(mr.X, mr.Y, tw + S(2), mr.Height), Theme.Accent, L);
+                TextRenderer.DrawText(g, tag, fSmall, new Rectangle(mr.X, mr.Y, tw + S(2), mr.Height), Theme.AccentText, L);
                 mr = new Rectangle(mr.X + tw + S(2), mr.Y, Math.Max(0, mr.Width - tw - S(2)), mr.Height);
                 meta = "  ·  " + meta;
             }
@@ -658,7 +662,7 @@ namespace Pulp
                 g.DrawImage(bmp, dr);
             }
             g.Restore(state);
-            Theme.Stroke(g, box, Color.FromArgb(56, 56, 56), S(6), Math.Max(1, s));
+            Theme.Stroke(g, box, Theme.ThumbEdge, S(6), Math.Max(1, s));
         }
 
         static string Collapse(string s, int max = 160)

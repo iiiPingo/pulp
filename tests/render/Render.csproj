@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Windows check for the themes: draws the history and settings windows offscreen in Dark, OLED and Light
+       with made-up clips. Never opens the real history or writes settings.ini.
+       dotnet build -c Release, then bin/Release/net48/PulpRender.exe <out dir> -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>PulpRender</AssemblyName>
+    <RootNamespace>Pulp</RootNamespace>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <StartupObject>PulpRender</StartupObject>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <DebugType>none</DebugType>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../src/*.cs" />
+    <Compile Include="Render.cs" />
+    <EmbeddedResource Include="../../src/fonts/*.ttf" LogicalName="Pulp.Fonts.%(Filename)%(Extension)" />
+    <Reference Include="System.Windows.Forms" />
+    <Reference Include="System.Drawing" />
+  </ItemGroup>
+</Project>

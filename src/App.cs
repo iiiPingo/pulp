@@ -147,6 +147,7 @@ namespace Pulp
         {
             ui = SynchronizationContext.Current;
             S = Settings.Load();
+            Theme.SetMode(S.Theme);
             Store = OpenStore();
             Cleaner = LinkCleaner.LoadDefault();
             if (S.FirstRun) { Settings.StartWithWindows = true; S.Save(); }
@@ -610,6 +611,24 @@ namespace Pulp
             UpdateTray();
             Panel.Invalidate();
             worker.Post(() => { Housekeeping(); Ui(Panel.StoreChanged); });
+        }
+
+        // Dark / OLED / Light: switches every open window right away and saves the choice
+        public void ApplyTheme(ThemeMode m)
+        {
+            try
+            {
+                var before = Theme.P;
+                var accentBefore = Theme.AccentText;
+                S.Theme = m;
+                S.Save();
+                if (before.Mode == m) return;
+                Theme.SetMode(m);
+                Panel.ApplyTheme(before, accentBefore);
+                if (settingsForm != null && !settingsForm.IsDisposed) settingsForm.ApplyTheme(before, accentBefore);
+                Ux.Retheme();
+            }
+            catch (Exception ex) { Log.Crash(ex); }
         }
 
         public void CopyOriginal(Item it)

@@ -16,9 +16,21 @@ namespace Pulp
     static class Ux
     {
         [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)] static extern int SetWindowTheme(IntPtr h, string app, string idList);
+        // native scroll bars that follow the theme (dark on Dark / OLED, normal on Light)
+        static readonly List<WeakReference> themed = new List<WeakReference>();
         public static void DarkScrollbars(Control c)
         {
-            c.HandleCreated += (o, e) => { try { SetWindowTheme(c.Handle, "DarkMode_Explorer", null); } catch { } };
+            themed.Add(new WeakReference(c));
+            c.HandleCreated += (o, e) => ApplyScrollTheme(c);
+        }
+        static void ApplyScrollTheme(Control c)
+        {
+            try { if (c.IsHandleCreated) SetWindowTheme(c.Handle, Theme.IsLight ? "Explorer" : "DarkMode_Explorer", null); } catch { }
+        }
+        public static void Retheme()
+        {
+            themed.RemoveAll(w => !(w.Target is Control c) || c.IsDisposed);
+            foreach (var w in themed) if (w.Target is Control c) { ApplyScrollTheme(c); c.Invalidate(true); }
         }
     }
 
@@ -50,7 +62,7 @@ namespace Pulp
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
             e.Graphics.Clear(Theme.Bg);
             var r = new Rectangle(0, 0, Width - 1, Height - 1);
-            Theme.Fill(e.Graphics, r, Box.ReadOnly && Box.Multiline ? Color.FromArgb(38, 38, 38) : Theme.Field, S(6));
+            Theme.Fill(e.Graphics, r, Box.ReadOnly && Box.Multiline ? Theme.FieldReadOnly : Theme.Field, S(6));
             Theme.Stroke(e.Graphics, r, Box.Focused ? Theme.Accent : Theme.Border, S(6), Math.Max(1, s));
         }
         protected override void OnClick(EventArgs e) { base.OnClick(e); Box.Focus(); }
@@ -92,7 +104,7 @@ namespace Pulp
             else Theme.Stroke(g, pill, Focused ? Theme.Text : Theme.Sub, pill.Height / 2, Math.Max(1, s));
             float d = on ? S(14) : S(12);
             float kx = on ? pill.Right - S(3) - d : pill.X + S(4);
-            using (var b = new SolidBrush(on ? Color.FromArgb(30, 30, 30) : Theme.Sub))
+            using (var b = new SolidBrush(on ? Theme.KnobOn : Theme.Sub))
                 g.FillEllipse(b, kx, pill.Y + (pill.Height - d) / 2, d, d);
             TextRenderer.DrawText(g, Text, Font, new Rectangle(S(52), 0, Width - S(52), Height), Enabled ? ForeColor : Theme.Dim,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
@@ -130,12 +142,80 @@ namespace Pulp
             g.Clear(BackColor);
             var r = new Rectangle(0, 0, Width - 1, Height - 1);
             Color bg, fg;
-            if (Primary) { bg = hover ? Theme.AccentHover : Theme.Accent; fg = Color.FromArgb(28, 20, 14); }
+            if (Primary) { bg = hover ? Theme.AccentHover : Theme.Accent; fg = Theme.Ink; }
             else if (Selected) { bg = Theme.CardHover; fg = Theme.Text; }
-            else { bg = down ? Theme.CardHover : hover ? Color.FromArgb(52, 52, 52) : Theme.Card; fg = Danger ? Color.FromArgb(255, 140, 140) : Theme.Text; }
+            else { bg = down ? Theme.CardHover : hover ? Theme.CardHi : Theme.Card; fg = Danger ? Theme.DangerText : Theme.Text; }
             Theme.Fill(g, r, bg, S(6));
             if (Focused && !Primary) Theme.Stroke(g, r, Theme.Sub, S(6), Math.Max(1, s));
+            else if (!Primary) Theme.Edge(g, new Rectangle(0, 0, Width, Height), S(6), s);
+            // OLED / Light: the picked one of a pair (Your rules / Built-in rules) gets the accent mark, like the theme picker
+            if (Selected && Theme.Hairline != Color.Empty)
+                Theme.Fill(g, new RectangleF(Width / 2f - S(8), Height - S(5), S(16), S(2.5f)), Theme.Accent, S(1.25f));
             TextRenderer.DrawText(g, Text, Font, r, fg, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
+        }
+    }
+
+    // a row of choices, one picked (Theme: Dark / OLED / Light), like Minibar's
+    class Segmented : Control
+    {
+        public readonly string[] Items;
+        int index, hover = -1;
+        readonly float s;
+        public event Action<int> Picked;
+        public Segmented(float scale, params string[] items)
+        {
+            s = scale;
+            Items = items;
+            Font = Theme.Ui(10f);
+            BackColor = Theme.Bg;
+            ForeColor = Theme.Text;
+            Cursor = Cursors.Hand;
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.Selectable, true);
+            Size = new Size(S(96) * items.Length + S(8), S(36));
+        }
+        int S(float v) => (int)Math.Round(v * s);
+        public int Index { get => index; set { value = Math.Max(0, Math.Min(Items.Length - 1, value)); if (index != value) { index = value; Invalidate(); } } }
+        Rectangle Cell(int i)
+        {
+            int w = (Width - S(8)) / Items.Length;
+            return new Rectangle(S(4) + i * w, S(4), w, Height - S(8));
+        }
+        int Hit(Point p) { for (int i = 0; i < Items.Length; i++) if (Cell(i).Contains(p)) return i; return -1; }
+        void Pick(int i) { if (i < 0 || i >= Items.Length) return; bool changed = i != index; Index = i; if (changed) Picked?.Invoke(i); }
+        protected override void OnMouseMove(MouseEventArgs e) { base.OnMouseMove(e); int h = Hit(e.Location); if (h != hover) { hover = h; Invalidate(); } }
+        protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); hover = -1; Invalidate(); }
+        protected override void OnMouseUp(MouseEventArgs e) { base.OnMouseUp(e); Focus(); if (e.Button == MouseButtons.Left) Pick(Hit(e.Location)); }
+        protected override bool IsInputKey(Keys k) => k == Keys.Left || k == Keys.Right || base.IsInputKey(k);
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            base.OnKeyDown(e);
+            if (e.KeyCode == Keys.Left) { Pick(index - 1); e.Handled = true; }
+            else if (e.KeyCode == Keys.Right) { Pick(index + 1); e.Handled = true; }
+        }
+        protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Invalidate(); }
+        protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Invalidate(); }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.Clear(BackColor);
+            var track = new RectangleF(0.5f, 0.5f, Width - 1, Height - 1);
+            Theme.Fill(g, track, Theme.CardSoft, S(8));
+            Theme.Stroke(g, track, Focused ? Theme.Sub : Theme.Border, S(8), Math.Max(1, s));
+            for (int i = 0; i < Items.Length; i++)
+            {
+                var c = Cell(i);
+                bool sel = i == index;
+                if (sel)
+                {
+                    Theme.Fill(g, c, Theme.Card, S(6));
+                    Theme.Edge(g, c, S(6), s);
+                    Theme.Fill(g, new RectangleF(c.X + c.Width / 2f - S(8), c.Bottom - S(4), S(16), S(2.5f)), Theme.Accent, S(1.25f));
+                }
+                else if (i == hover) Theme.Fill(g, c, Theme.CardHi, S(6));
+                TextRenderer.DrawText(g, Items[i], Font, c, sel || i == hover ? Theme.Text : Theme.Sub,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
+            }
         }
     }
 
@@ -156,6 +236,7 @@ namespace Pulp
         Label imageUsage, tryResult, rulesErrors;
         FlatBtn rulesMine, rulesBuiltIn;
         ComboBox runningApps;
+        Segmented themePick;
         Hotkey pendingHotkey;
         bool hotkeySuspended, showingBuiltIn;
         string userRulesText;
@@ -209,7 +290,16 @@ namespace Pulp
         protected override void OnHandleCreated(EventArgs e)
         {
             base.OnHandleCreated(e);
-            try { int dark = 1; Native.DwmSetWindowAttribute(Handle, 20, ref dark, 4); } catch { }
+            Theme.ApplyTitleBar(Handle);
+        }
+
+        // live theme switch: owner-drawn controls repaint, native ones get their colours remapped by role
+        public void ApplyTheme(Palette before, Color accentBefore)
+        {
+            Theme.Recolour(this, before, accentBefore);
+            if (themePick != null) themePick.Index = (int)Theme.Mode;
+            if (IsHandleCreated) Theme.ApplyTitleBar(Handle);
+            Invalidate(true);
         }
 
         protected override void OnShown(EventArgs e)
@@ -309,7 +399,7 @@ namespace Pulp
             pendingHotkey = app.S.Hotkey;
             hb.Text = pendingHotkey.ToString();
             var hint = Lbl(p, "Click the box, then press the new shortcut (use Ctrl, Alt or Win with a key).", y + S(30), Theme.Dim, fSmall, x: S(236), w: p.Width - S(236), h: S(34));
-            hb.GotFocus += (o, e) => { if (!hotkeySuspended) { app.SuspendHotkey(); hotkeySuspended = true; } hint.Text = "Press the shortcut now… (Esc to cancel)"; hint.ForeColor = Theme.Accent; };
+            hb.GotFocus += (o, e) => { if (!hotkeySuspended) { app.SuspendHotkey(); hotkeySuspended = true; } hint.Text = "Press the shortcut now… (Esc to cancel)"; hint.ForeColor = Theme.AccentText; };
             hb.LostFocus += (o, e) => { if (hotkeySuspended) { app.ResumeHotkey(); hotkeySuspended = false; } hint.Text = "Click the box, then press the new shortcut (use Ctrl, Alt or Win with a key)."; hint.ForeColor = Theme.Dim; };
             hb.PreviewKeyDown += (o, e) => e.IsInputKey = true;
             hb.KeyDown += (o, e) =>
@@ -334,7 +424,12 @@ namespace Pulp
             tStart = AddToggle(p, "Start Pulp with Windows", y, Settings.StartWithWindows);
             y += S(36);
             tPaused = AddToggle(p, "Pause recording", y, app.S.Paused);
-            y += S(56);
+            y += S(48);
+            Lbl(p, "Theme", y + S(8));
+            themePick = new Segmented(s, "Dark", "OLED", "Light") { Location = new Point(S(80), y), Index = (int)Theme.Mode };
+            themePick.Picked += i => app.ApplyTheme((ThemeMode)i);
+            p.Controls.Add(themePick);
+            y += S(60);
             Lbl(p, "Windows' own clipboard history (Win+V)", y, Theme.Text);
             Lbl(p, "Pulp leaves Win+V alone. If you only want Pulp, turn off \"Clipboard history\" in Windows Settings > System > Clipboard.", y + S(24), Theme.Sub, fSmall, h: S(36));
             Btn(p, "Open Windows clipboard settings", 0, y + S(64), S(250), () => { try { Process.Start(new ProcessStartInfo("ms-settings:clipboard") { UseShellExecute = true }); } catch { } });
@@ -404,7 +499,7 @@ namespace Pulp
             rules.Box.ReadOnly = builtIn;
             rules.Box.Text = builtIn ? Crlf(LinkCleaner.BuiltIn) : Crlf(userRulesText);
             rules.Box.ForeColor = builtIn ? Theme.Sub : Theme.Text;
-            rules.Box.BackColor = builtIn ? Color.FromArgb(38, 38, 38) : Theme.Field;
+            rules.Box.BackColor = builtIn ? Theme.FieldReadOnly : Theme.Field;
             rulesMine.Selected = !builtIn;
             rulesBuiltIn.Selected = builtIn;
             rulesMine.Invalidate(); rulesBuiltIn.Invalidate(); rules.Invalidate();
@@ -429,7 +524,7 @@ namespace Pulp
             string r = lc.Clean(t);
             if (r == null) { tryResult.Text = "No change: nothing Pulp knows to remove."; tryResult.ForeColor = Theme.Sub; return; }
             tryResult.Text = r + "\n" + lc.Describe(t);
-            tryResult.ForeColor = Theme.Accent;
+            tryResult.ForeColor = Theme.AccentText;
         }
 
         void BuildIgnored()
@@ -495,14 +590,15 @@ namespace Pulp
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
             g.Clear(Theme.Bg);
-            using (var b = new SolidBrush(Color.FromArgb(27, 27, 27))) g.FillRectangle(b, 0, 0, NavW, H);
+            using (var b = new SolidBrush(Theme.Nav)) g.FillRectangle(b, 0, 0, NavW, H);
+            Theme.DrawTopLine(g, W, s);
             Theme.DrawLogo(g, new RectangleF(S(18), S(20), S(30), S(30)));
             TextRenderer.DrawText(g, "Pulp", Theme.UiTitle(13f), new Rectangle(S(56), S(18), S(110), S(34)), Theme.Text, TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
             for (int i = 0; i < pages.Length; i++)
             {
                 var r = NavItem(i);
-                if (i == page) Theme.Fill(g, r, Theme.Card, S(6));
-                else if (i == hoverNav) Theme.Fill(g, r, Color.FromArgb(36, 36, 36), S(6));
+                if (i == page) { Theme.Fill(g, r, Theme.Card, S(6)); Theme.Edge(g, r, S(6), s); }
+                else if (i == hoverNav) Theme.Fill(g, r, Theme.NavHover, S(6));
                 if (i == page) Theme.Fill(g, new Rectangle(r.X, r.Y + S(9), S(3), r.Height - S(18)), Theme.Accent, S(1.5f));
                 TextRenderer.DrawText(g, pages[i], fNav, new Rectangle(r.X + S(14), r.Y, r.Width - S(14), r.Height), i == page ? Theme.Text : Theme.Sub, TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
             }

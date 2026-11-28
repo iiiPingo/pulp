@@ -10,7 +10,11 @@
 - **Drag rows out**: images drop as `.png` files into Discord, a browser or Explorer.
 - **Link cleaner**: strips tracking parameters (`utm_*`, `fbclid`, `si`, `igsh`...), shortens Amazon and noon product links, and unwraps redirect links (Google, Facebook, Outlook Safe Links, YouTube, Reddit, Steam...). Only listed parameters are removed, and you can undo any cleaned link. Add your own rules in Settings.
 - **Private by default**: skips anything password managers mark as private, plus an ignore list (KeePass, 1Password, Bitwarden and others).
+- **Dark, OLED and Light themes**, picked in Settings.
 - Normal resizable window that hides to the tray, starts with Windows.
+
+## What's new in 1.4.0
+- **Themes**: Dark (as before), **OLED** (pure black, made for OLED screens) and **Light**. Pick one in Settings > General > Theme. It changes right away, no restart, and Pulp remembers it.
 
 ## What's new in 1.3.4
 - New font: **IBM Plex Sans** for English and **IBM Plex Sans Arabic** for Arabic. They are made as a pair, so English and Arabic clips look like they belong together. The fonts are inside Pulp.exe, nothing gets installed on your PC.
@@ -18,7 +22,7 @@
 - **Bigger text** in the history list (12 pt instead of 10.5 pt, and the grey line under each clip is bigger too). Rows are a little taller to fit.
 
 ## Install
-1. Download `Pulp-1.3.4.zip` from [Releases](../../releases/latest) and unzip it into its own folder.
+1. Download `Pulp-1.4.0.zip` from [Releases](../../releases/latest) and unzip it into its own folder.
 2. Run `Pulp.exe`. If SmartScreen warns, click **More info > Run anyway** (the exe is unsigned).
 
 Runs on Windows 10/11 with nothing to install. History is stored in `%APPDATA%\Pulp`.
