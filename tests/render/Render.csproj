@@ -12,6 +12,7 @@
     <StartupObject>PulpRender</StartupObject>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <DebugType>none</DebugType>
+    <ApplicationManifest>../../src/app.manifest</ApplicationManifest>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../src/*.cs" />

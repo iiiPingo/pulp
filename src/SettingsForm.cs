@@ -44,10 +44,10 @@ namespace Pulp
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
             BackColor = Theme.Bg;
             Padding = multiline ? new Padding(S(10), S(8), S(4), S(8)) : new Padding(S(10), S(7), S(10), S(5));
-            Box = new TextBox
+            Box = new CrispTextBox
             {
                 BorderStyle = BorderStyle.None, BackColor = Theme.Field, ForeColor = Theme.Text,
-                Font = mono ? new Font("Consolas", 10f) : Theme.Ui(10f),
+                Font = mono ? Fonts.Plain("Consolas", 10f, scale) : Theme.Ui(Weight.Medium, 10f, scale),
                 Multiline = multiline, AcceptsReturn = multiline, WordWrap = false, Dock = DockStyle.Fill,
                 ScrollBars = multiline ? ScrollBars.Both : ScrollBars.None,
             };
@@ -59,7 +59,7 @@ namespace Pulp
         int S(float v) => (int)Math.Round(v * s);
         protected override void OnPaint(PaintEventArgs e)
         {
-            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            Theme.Crisp(e.Graphics);
             e.Graphics.Clear(Theme.Bg);
             var r = new Rectangle(0, 0, Width - 1, Height - 1);
             Theme.Fill(e.Graphics, r, Box.ReadOnly && Box.Multiline ? Theme.FieldReadOnly : Theme.Field, S(6));
@@ -77,7 +77,7 @@ namespace Pulp
         {
             s = scale;
             Text = text;
-            Font = Theme.Ui(10f);
+            Font = Theme.Ui(Weight.Medium, 10f, scale);
             ForeColor = Theme.Text;
             BackColor = Theme.Bg;
             Cursor = Cursors.Hand;
@@ -97,7 +97,7 @@ namespace Pulp
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics;
-            g.SmoothingMode = SmoothingMode.AntiAlias;
+            Theme.Crisp(g);
             g.Clear(BackColor);
             var pill = new RectangleF(S(1), (Height - S(20)) / 2f, S(40), S(20));
             if (on) Theme.Fill(g, pill, Enabled ? Theme.Accent : Theme.Dim, pill.Height / 2);
@@ -121,7 +121,7 @@ namespace Pulp
             s = scale;
             Text = text;
             Primary = primary;
-            Font = primary ? Theme.UiSemi(10f) : Theme.Ui(10f);
+            Font = Theme.Ui(primary ? Weight.SemiBold : Weight.Medium, 10f, scale);
             Cursor = Cursors.Hand;
             BackColor = Theme.Bg;
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.Selectable, true);
@@ -138,7 +138,7 @@ namespace Pulp
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics;
-            g.SmoothingMode = SmoothingMode.AntiAlias;
+            Theme.Crisp(g);
             g.Clear(BackColor);
             var r = new Rectangle(0, 0, Width - 1, Height - 1);
             Color bg, fg;
@@ -166,7 +166,7 @@ namespace Pulp
         {
             s = scale;
             Items = items;
-            Font = Theme.Ui(10f);
+            Font = Theme.Ui(Weight.Medium, 10f, scale);
             BackColor = Theme.Bg;
             ForeColor = Theme.Text;
             Cursor = Cursors.Hand;
@@ -197,7 +197,7 @@ namespace Pulp
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics;
-            g.SmoothingMode = SmoothingMode.AntiAlias;
+            Theme.Crisp(g);
             g.Clear(BackColor);
             var track = new RectangleF(0.5f, 0.5f, Width - 1, Height - 1);
             Theme.Fill(g, track, Theme.CardSoft, S(8));
@@ -223,12 +223,12 @@ namespace Pulp
     class SettingsForm : Form
     {
         readonly App app;
-        readonly float s;
+        float s;                // this window's monitor scale; a DPI change rebuilds the page controls
         readonly string[] pages = { "General", "History", "Link cleaner", "Ignored apps" };
         readonly List<Panel> pagePanels = new List<Panel>();
-        readonly Font fBody, fSmall, fTitle, fNav;
+        Font fBody, fSmall, fTitle, fNav, fLogo;
         int page, hoverNav = -1;
-        readonly Label status;
+        Label status;
 
         // controls
         DarkBox hotkeyBox, maxItems, imageCap, keepFmt, rules, tryLink, ignored;
@@ -260,13 +260,24 @@ namespace Pulp
             ForeColor = Theme.Text;
             KeyPreview = true;
             SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
-            using (var g = CreateGraphics()) s = g.DpiX / 96f;
-            ClientSize = new Size(W, H);
-            fBody = Theme.Ui(10f);
-            fSmall = Theme.Ui(9f);
-            fTitle = Theme.UiTitle(15f);
-            fNav = Theme.Ui(10.5f);
+            s = Dpi.ForPoint(Cursor.Position);   // it opens centred on the screen under the mouse
+            pendingHotkey = app.S.Hotkey;
+            Build(startPage);
+        }
 
+        void MakeFonts()
+        {
+            fBody = Theme.Ui(Weight.Medium, 10f, s);
+            fSmall = Theme.Ui(Weight.Medium, 9f, s);
+            fTitle = Theme.Ui(Weight.SemiBold, 15f, s);
+            fNav = Theme.Ui(Weight.Medium, 10.5f, s);
+            fLogo = Theme.Ui(Weight.SemiBold, 13f, s);
+        }
+
+        void Build(string startPage)
+        {
+            ClientSize = new Size(W, H);
+            MakeFonts();
             BuildGeneral();
             BuildHistory();
             BuildLinks();
@@ -276,7 +287,7 @@ namespace Pulp
             save.Click += (o, e) => Save();
             var cancel = new FlatBtn("Cancel", s) { Location = new Point(save.Left - S(104), save.Top) };
             cancel.Click += (o, e) => Close();
-            status = new Label { AutoSize = false, Location = new Point(NavW + S(24), save.Top), Size = new Size(cancel.Left - NavW - S(36), save.Height), ForeColor = Theme.Red, Font = fSmall, TextAlign = ContentAlignment.MiddleLeft, BackColor = Theme.Bg };
+            status = new CrispLabel { AutoSize = false, Location = new Point(NavW + S(24), save.Top), Size = new Size(cancel.Left - NavW - S(36), save.Height), ForeColor = Theme.Red, Font = fSmall, TextAlign = ContentAlignment.MiddleLeft, BackColor = Theme.Bg };
             Controls.Add(save);
             Controls.Add(cancel);
             Controls.Add(status);
@@ -285,6 +296,60 @@ namespace Pulp
 
             int start = Array.IndexOf(pages, startPage ?? "");
             ShowPage(start < 0 ? 0 : start);
+        }
+
+        // moved to a monitor with another DPI: rebuild every control at the new size (never stretched),
+        // keeping whatever was typed or switched but not saved yet
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == Dpi.WM_DPICHANGED)
+            {
+                try { Rescale(Dpi.FromMessage(m.WParam), Dpi.SuggestedRect(m.LParam)); }
+                catch (Exception ex) { Log.Crash(ex); }
+                m.Result = IntPtr.Zero;
+                return;
+            }
+            base.WndProc(ref m);
+        }
+
+        protected override void OnShown(EventArgs e)
+        {
+            base.OnShown(e);
+            ActiveControl = null;
+            if (hotkeyBox.Box.Focused) Focus();
+            float d = Dpi.ForWindow(Handle);
+            if (Math.Abs(d - s) > 0.001f) Rescale(d, null);
+        }
+
+        public void Rescale(float d, Rectangle? suggested)
+        {
+            if (Math.Abs(d - s) < 0.001f) { if (suggested.HasValue) Location = suggested.Value.Location; return; }
+            // what's on screen now
+            var on = new[] { tPaste.On, tHide.On, tStart.On, tPaused.On, tImages.On, tClean.On };
+            var texts = new[] { maxItems.Box.Text, imageCap.Box.Text, keepFmt.Box.Text, tryLink.Box.Text, ignored.Box.Text };
+            object running = runningApps.SelectedItem;
+            bool builtIn = showingBuiltIn;
+            string st = status.Text;
+            int pg = page;
+            if (hotkeyBox.Box.Focused) ActiveControl = null;   // ends a shortcut capture cleanly
+
+            SuspendLayout();
+            var old = new List<Control>();
+            foreach (Control c in Controls) old.Add(c);
+            Controls.Clear();
+            foreach (var c in old) c.Dispose();
+            pagePanels.Clear();
+            s = d;
+            Build(pages[pg]);
+            tPaste.On = on[0]; tHide.On = on[1]; tStart.On = on[2]; tPaused.On = on[3]; tImages.On = on[4]; tClean.On = on[5];
+            maxItems.Box.Text = texts[0]; imageCap.Box.Text = texts[1]; keepFmt.Box.Text = texts[2]; tryLink.Box.Text = texts[3]; ignored.Box.Text = texts[4];
+            if (running != null && runningApps.Items.Contains(running)) runningApps.SelectedItem = running;
+            ShowRules(builtIn);
+            status.Text = st;
+            if (suggested.HasValue) Location = suggested.Value.Location;
+            else if (Visible) CenterToScreen();   // opened on a monitor with another DPI: centred again at the new size
+            ResumeLayout(true);
+            Invalidate(true);
         }
 
         protected override void OnHandleCreated(EventArgs e)
@@ -300,13 +365,6 @@ namespace Pulp
             if (themePick != null) themePick.Index = (int)Theme.Mode;
             if (IsHandleCreated) Theme.ApplyTitleBar(Handle);
             Invalidate(true);
-        }
-
-        protected override void OnShown(EventArgs e)
-        {
-            base.OnShown(e);
-            ActiveControl = null;
-            if (hotkeyBox.Box.Focused) Focus();
         }
 
         protected override void OnKeyDown(KeyEventArgs e)
@@ -326,9 +384,9 @@ namespace Pulp
         {
             var c = Content;
             var p = new Panel { Location = c.Location, Size = c.Size, BackColor = Theme.Bg, Visible = false };
-            p.Controls.Add(new Label { Text = title, Font = fTitle, ForeColor = Theme.Text, AutoSize = true, Location = new Point(0, 0), BackColor = Theme.Bg });
+            p.Controls.Add(new CrispLabel { Text = title, Font = fTitle, ForeColor = Theme.Text, AutoSize = true, Location = new Point(0, 0), BackColor = Theme.Bg });
             if (subtitle != null)
-                p.Controls.Add(new Label { Text = subtitle, Font = fSmall, ForeColor = Theme.Sub, AutoSize = false, Size = new Size(c.Width, S(36)), Location = new Point(0, S(34)), BackColor = Theme.Bg });
+                p.Controls.Add(new CrispLabel { Text = subtitle, Font = fSmall, ForeColor = Theme.Sub, AutoSize = false, Size = new Size(c.Width, S(36)), Location = new Point(0, S(34)), BackColor = Theme.Bg });
             Controls.Add(p);
             pagePanels.Add(p);
             return p;
@@ -336,7 +394,7 @@ namespace Pulp
 
         Label Lbl(Panel p, string text, int y, Color? color = null, Font f = null, int h = 0, int x = 0, int w = 0)
         {
-            var l = new Label { Text = text, Font = f ?? fBody, ForeColor = color ?? Theme.Text, BackColor = Theme.Bg, AutoSize = h == 0 && w == 0, Location = new Point(x, y) };
+            var l = new CrispLabel { Text = text, Font = f ?? fBody, ForeColor = color ?? Theme.Text, BackColor = Theme.Bg, AutoSize = h == 0 && w == 0, Location = new Point(x, y) };
             if (h > 0 || w > 0) l.Size = new Size(w > 0 ? w : p.Width - x, h > 0 ? h : S(20));
             p.Controls.Add(l);
             return l;
@@ -396,7 +454,6 @@ namespace Pulp
             hb.ShortcutsEnabled = false;
             hb.BackColor = Theme.Field;
             hb.Cursor = Cursors.Hand;
-            pendingHotkey = app.S.Hotkey;
             hb.Text = pendingHotkey.ToString();
             var hint = Lbl(p, "Click the box, then press the new shortcut (use Ctrl, Alt or Win with a key).", y + S(30), Theme.Dim, fSmall, x: S(236), w: p.Width - S(236), h: S(34));
             hb.GotFocus += (o, e) => { if (!hotkeySuspended) { app.SuspendHotkey(); hotkeySuspended = true; } hint.Text = "Press the shortcut now… (Esc to cancel)"; hint.ForeColor = Theme.AccentText; };
@@ -476,8 +533,11 @@ namespace Pulp
             rulesBuiltIn = Btn(p, "Built-in rules", S(116), y, S(120), () => ShowRules(true));
             Lbl(p, "Saved in link-rules.txt", y + S(8), Theme.Dim, fSmall, x: S(250), w: p.Width - S(250));
             y += S(40);
-            try { userRulesText = File.Exists(LinkCleaner.UserRulesPath) ? File.ReadAllText(LinkCleaner.UserRulesPath, Encoding.UTF8) : LinkCleaner.UserTemplate; }
-            catch { userRulesText = LinkCleaner.UserTemplate; }
+            if (userRulesText == null)   // a DPI rebuild keeps the unsaved edits
+            {
+                try { userRulesText = File.Exists(LinkCleaner.UserRulesPath) ? File.ReadAllText(LinkCleaner.UserRulesPath, Encoding.UTF8) : LinkCleaner.UserTemplate; }
+                catch { userRulesText = LinkCleaner.UserTemplate; }
+            }
             rules = Box(p, 0, y, p.Width, S(186), true, true);
             rules.Box.Text = Crlf(userRulesText);
             rules.Box.TextChanged += (o, e) => { if (!showingBuiltIn) { userRulesText = rules.Box.Text; CheckRules(); } };
@@ -535,7 +595,7 @@ namespace Pulp
             ignored.Box.Text = string.Join("\r\n", app.S.IgnoreApps);
             y += S(262);
             Lbl(p, "Add an app that's running now", y);
-            runningApps = new ComboBox
+            runningApps = new CrispCombo
             {
                 DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat, BackColor = Theme.Field, ForeColor = Theme.Text,
                 Font = fBody, Location = new Point(0, y + S(26)), Width = S(300), IntegralHeight = false, MaxDropDownItems = 14,
@@ -587,13 +647,12 @@ namespace Pulp
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics;
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+            Theme.Crisp(g);   // grayscale text, no ClearType fringes
             g.Clear(Theme.Bg);
             using (var b = new SolidBrush(Theme.Nav)) g.FillRectangle(b, 0, 0, NavW, H);
             Theme.DrawTopLine(g, W, s);
             Theme.DrawLogo(g, new RectangleF(S(18), S(20), S(30), S(30)));
-            TextRenderer.DrawText(g, "Pulp", Theme.UiTitle(13f), new Rectangle(S(56), S(18), S(110), S(34)), Theme.Text, TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
+            TextRenderer.DrawText(g, "Pulp", fLogo, new Rectangle(S(56), S(18), S(110), S(34)), Theme.Text, TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
             for (int i = 0; i < pages.Length; i++)
             {
                 var r = NavItem(i);
@@ -602,7 +661,7 @@ namespace Pulp
                 if (i == page) Theme.Fill(g, new Rectangle(r.X, r.Y + S(9), S(3), r.Height - S(18)), Theme.Accent, S(1.5f));
                 TextRenderer.DrawText(g, pages[i], fNav, new Rectangle(r.X + S(14), r.Y, r.Width - S(14), r.Height), i == page ? Theme.Text : Theme.Sub, TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
             }
-            TextRenderer.DrawText(g, "Version " + Application.ProductVersion, fSmall, new Rectangle(S(18), H - S(40), NavW - S(20), S(20)), Theme.Dim, TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
+            TextRenderer.DrawText(g, "Version " + Application.ProductVersion.Split('+')[0], fSmall, new Rectangle(S(18), H - S(40), NavW - S(20), S(20)), Theme.Dim, TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
         }
 
         protected override void OnMouseMove(MouseEventArgs e)

@@ -1,9 +1,8 @@
 #!/bin/sh
-# Builds the font + zoom tests with Mono and runs it (Linux/macOS). Needs mono-devel.
+# Builds the off-Windows tests (fonts, settings round trip, filter layout, Arabic/English runs, zoom)
+# and runs them with Mono (Linux/macOS, needs mono-devel + dotnet SDK). On Windows run
+# tests/unit/bin/Release/net48/PulpTests.exe after `dotnet build tests/unit -c Release`.
 set -e
 cd "$(dirname "$0")/.."
-mkdir -p tests/out
-res=""
-for f in src/fonts/*.ttf; do res="$res -resource:$f,Pulp.Fonts.$(basename "$f")"; done
-mcs -nologo -out:tests/out/FontTests.exe -r:System.Drawing.dll src/Fonts.cs src/Zoom.cs tests/FontTests.cs $res
-mono tests/out/FontTests.exe
+dotnet build tests/unit -c Release -nologo -v q
+mono tests/unit/bin/Release/net48/PulpTests.exe

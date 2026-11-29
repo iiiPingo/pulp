@@ -15,15 +15,15 @@ namespace Pulp
         class Hit { public Rectangle R; public string Key; public Action Click; public Action<Point> Right; public Item Row; }
 
         readonly App app;
-        readonly float dpi;     // screen scale (1 = 100%)
-        float s;                // screen scale x zoom: every size goes through S()
-        readonly TextBox search;
-        Font fBody, fBodyAr, fSmall, fChip, fChipSel, fIcon, fIconSmall, fIconRow;
+        float dpi;              // this window's monitor scale (1 = 100%), follows the window between monitors
+        float s;                // monitor scale x zoom: every size goes through S()
+        readonly CrispTextBox search;
+        Font fTitle, fTitleAr, fMeta, fChip, fChipSel, fSearch, fIcon, fIconSmall, fIconRow;
         long zoomNoteUntil;     // footer shows "Zoom 110%" until this tick
         readonly List<Hit> hits = new List<Hit>();
         readonly Timer searchTimer;
         readonly ThumbCache thumbs;
-        readonly ToolTip tip = new ToolTip { InitialDelay = 450, ReshowDelay = 100, AutoPopDelay = 4000 };
+        readonly ToolTip tip;
 
         List<Item> rows = new List<Item>();
         readonly List<int> tops = new List<int>();
@@ -47,28 +47,35 @@ namespace Pulp
         public DateTime LastHidden = DateTime.MinValue;
 
         const int Page = 80;
+        // sizes at 100% (the 1.5.0 layout)
+        public const int BaseMinW = 380, BaseMinH = 420, BaseW = 500, BaseH = 680;
+        public const float TitlePt = 12f, MetaPt = 10f, ChipPt = 10f, SearchPt = 11.5f;
         int S(float v) => (int)Math.Round(v * s);
         int W => ClientSize.Width;
         int Ht => ClientSize.Height;
-        int Pad => S(12);
-        int ListTop => S(104);
+        int Pad => S(16);
+        int listTop = 112;      // below the filters (one line: 112 at 100%; more if they wrap)
+        int ListTop => listTop;
         int FooterH => S(36);
         int ListH => Math.Max(S(60), Ht - ListTop - FooterH);
-        Rectangle SearchField => new Rectangle(Pad, S(12), W - Pad * 2 - S(44), S(40));
-        Rectangle MenuButton => new Rectangle(W - Pad - S(36), S(16), S(34), S(34));
+        Rectangle SearchField => new Rectangle(Pad, S(14), W - Pad * 2 - S(34) - S(8), S(42));
+        Rectangle MenuButton => new Rectangle(W - Pad - S(34), S(14) + (S(42) - S(34)) / 2, S(34), S(34));
+        Rectangle OnTopButton => OnTopRect(W, s);
         Rectangle ListRect => new Rectangle(0, ListTop, W, ListH);
-        int RowH(Item it) => it.Kind == Kind.Image ? S(96) : S(70);
+        int RowH(Item it) => it.Kind == Kind.Image ? S(104) : S(80);
 
         // quick filters shown as buttons under the search box (Ctrl+1..6 or Tab to switch)
         static readonly string[] FilterNames = { "All", "Text", "Links", "Images", "Files", "Pinned" };
         static readonly string[] FilterWords = { "", "is:text", "is:link", "is:image", "is:file", "is:pinned" };
         int filter;
+        FilterLayout.Result chips;
         string EffectiveQuery => (FilterWords[filter] + " " + query).Trim();
         bool Filtering => filter != 0 || query.Length > 0;
         string targetName;
         IntPtr targetNameFor;
         DateTime lastDeactivated = DateTime.MinValue;
         public bool AllowClose;
+        bool placing;           // moving to the saved place: a DPI change then keeps the saved size
 
         public PulpPanel(App a)
         {
@@ -82,18 +89,19 @@ namespace Pulp
             Text = "Pulp";
             Icon = app.AppIcon;
             KeyPreview = false;
+            TopMost = app.S.KeepOnTop;
             SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
 
-            using (var g = CreateGraphics()) dpi = g.DpiX / 96f;
+            dpi = Dpi.ForPoint(Cursor.Position);   // where it opens the first time; corrected once placed
             s = dpi;    // window size below uses screen scale only; zoom never resizes the window
-
-            MinimumSize = new Size(S(380), S(420));
-            ClientSize = new Size(S(470), S(660));
+            MinimumSize = new Size(S(BaseMinW), S(BaseMinH));
+            ClientSize = new Size(S(BaseW), S(BaseH));
             s = dpi * Zoom.Clamp(app.S.Zoom) / 100f;
-            MakeFonts();
-            thumbs = new ThumbCache(app.Store, 48);
+            tip = Tips.Make(() => dpi);
+            thumbs = new ThumbCache(app.Store, 48, () => { if (Visible) Invalidate(); });
 
-            search = new TextBox { BorderStyle = BorderStyle.None, BackColor = Theme.Field, ForeColor = Theme.Text, Font = fBody };
+            search = new CrispTextBox { BorderStyle = BorderStyle.None, BackColor = Theme.Field, ForeColor = Theme.Text };
+            MakeFonts();
             search.KeyDown += SearchKeyDown;
             search.PreviewKeyDown += (o, e) => { if (e.KeyCode == Keys.Tab) e.IsInputKey = true; };
             search.TextChanged += (o, e) => { searchTimer.Stop(); searchTimer.Start(); };
@@ -125,20 +133,20 @@ namespace Pulp
             Invalidate(true);
         }
 
+        public float MonitorScale => dpi;   // menus opened from this window use its monitor's scale
+
         void MakeFonts()
         {
-            float z = s / dpi;
-            var old = new[] { fBody, fBodyAr, fSmall, fChip, fChipSel, fIcon, fIconSmall, fIconRow };
-            fBody = Theme.Ui(12f * z);
-            fBodyAr = Theme.Arabic(12f * z);
-            fSmall = Theme.Ui(10.5f * z);
-            fChip = Theme.Ui(10f * z);
-            fChipSel = Theme.UiSemi(10f * z);
-            fIcon = new Font(Theme.IconFont, 11.5f * z);
-            fIconSmall = new Font(Theme.IconFont, 10f * z);
-            fIconRow = new Font(Theme.IconFont, 13f * z);
-            if (search != null) search.Font = fBody;
-            foreach (var f in old) f?.Dispose();
+            fTitle = Theme.Ui(Weight.SemiBold, TitlePt, s);
+            fTitleAr = Theme.UiArabic(Weight.SemiBold, TitlePt, s);
+            fMeta = Theme.Ui(Weight.Medium, MetaPt, s);
+            fChip = Theme.Ui(Weight.SemiBold, ChipPt, s);
+            fChipSel = Theme.Ui(Weight.Bold, ChipPt, s);
+            fSearch = Theme.Ui(Weight.Medium, SearchPt, s);
+            fIcon = Theme.Icon(11.5f, s);
+            fIconSmall = Theme.Icon(10f, s);
+            fIconRow = Theme.Icon(14f, s);
+            if (search != null) search.Font = fSearch;   // fonts are shared and cached: never disposed here
         }
 
         // Ctrl + wheel, Ctrl + = / - / 0. Only this window zooms; its size stays the same.
@@ -148,30 +156,103 @@ namespace Pulp
             zoomNoteUntil = DateTime.UtcNow.Ticks + TimeSpan.TicksPerMillisecond * 1500;
             zoomNoteTimer.Stop(); zoomNoteTimer.Start();
             if (pct == app.S.Zoom && Math.Abs(s - dpi * pct / 100f) < 0.001f) { Invalidate(); return; }
-            // keep the same row at the top of the list
+            app.S.Zoom = pct;
+            Rescale(dpi * pct / 100f);
+            try { app.S.Save(); } catch { }
+        }
+
+        // new zoom or DPI: fonts, rows and layout follow, and the same row stays at the top of the list
+        void Rescale(float newS)
+        {
             int anchor = -1, into = 0;
             for (int i = 0; i < tops.Count; i++) if (tops[i] <= scrollY) anchor = i; else break;
             if (anchor >= 0) into = scrollY - tops[anchor];
             float oldS = s;
-            app.S.Zoom = pct;
-            s = dpi * pct / 100f;
+            s = newS;
             MakeFonts();
             scrollAnim.Stop();
             LayoutRows();
+            Relayout();
             scrollY = anchor >= 0 && anchor < tops.Count ? tops[anchor] + (int)Math.Round(into * s / oldS) : 0;
             scrollGoal = scrollPos = scrollFrom = scrollY;
             ClampScroll();
-            Relayout();
             hover = null;
             Invalidate();
-            try { app.S.Save(); } catch { }
         }
+
+        // moved to a monitor with another DPI (or placed on one): everything is redrawn at the new size,
+        // never stretched. suggested = the rectangle Windows proposes for the new DPI.
+        void ApplyDpi(float d, Rectangle? suggested)
+        {
+            if (d <= 0) return;
+            bool changed = Math.Abs(d - dpi) > 0.001f;
+            if (changed)
+            {
+                float k = d / dpi;
+                dpi = d;
+                var min = new Size((int)Math.Round(BaseMinW * d), (int)Math.Round(BaseMinH * d));
+                if (min.Width < MinimumSize.Width || min.Height < MinimumSize.Height) MinimumSize = min;   // shrink the limit before the window
+                if (suggested.HasValue) Bounds = suggested.Value;
+                else if (!placing && !Visible) Size = new Size((int)Math.Round(Width * k), (int)Math.Round(Height * k));
+                MinimumSize = min;
+                Rescale(dpi * Zoom.Clamp(app.S.Zoom) / 100f);
+            }
+            else if (suggested.HasValue) Bounds = suggested.Value;
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == Dpi.WM_DPICHANGED)
+            {
+                try { ApplyDpi(Dpi.FromMessage(m.WParam), placing ? (Rectangle?)null : Dpi.SuggestedRect(m.LParam)); }
+                catch (Exception ex) { Log.Crash(ex); }
+                m.Result = IntPtr.Zero;
+                return;
+            }
+            base.WndProc(ref m);
+        }
+
+        void SyncDpi() { if (IsHandleCreated) ApplyDpi(Dpi.ForWindow(Handle), null); }
 
         void Relayout()
         {
+            LayoutChips();
             var f = SearchField;
-            int x = f.X + S(36);
-            search.SetBounds(x, f.Y + (f.Height - search.PreferredHeight) / 2, f.Right - x - S(10), search.PreferredHeight);
+            int x = f.X + S(42);
+            search.SetBounds(x, f.Y + (f.Height - search.PreferredHeight) / 2, Math.Max(S(20), f.Right - x - S(12)), search.PreferredHeight);
+            ClampScroll();
+        }
+
+        // filters left of the Keep on top button: tighter first, a second line only if they still don't fit
+        void LayoutChips()
+        {
+            chips = LayoutFilters(FilterTextWidths(fChipSel), W, s);
+            listTop = chips.Bottom + (int)Math.Round(12 * s);
+        }
+
+        public static string[] Filters => (string[])FilterNames.Clone();
+
+        public static int[] FilterTextWidths(Font bold)
+        {
+            var w = new int[FilterNames.Length];
+            for (int i = 0; i < w.Length; i++)
+                w[i] = TextRenderer.MeasureText(FilterNames[i], bold, Size.Empty, TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix).Width;
+            return w;
+        }
+
+        // the Keep on top button sits under the menu button at the far right of the filter row
+        public static Rectangle OnTopRect(int clientW, float s)
+        {
+            int S(float v) => (int)Math.Round(v * s);
+            int menuX = clientW - S(16) - S(34);
+            return new Rectangle(menuX + (S(34) - S(30)) / 2, S(70), S(30), S(30));
+        }
+
+        public static FilterLayout.Result LayoutFilters(int[] textW, int clientW, float s)
+        {
+            int S(float v) => (int)Math.Round(v * s);
+            var tb = OnTopRect(clientW, s);
+            return FilterLayout.Fit(textW, S(16), tb.Y, tb.X - S(8), clientW - S(16), tb.Height, S(4), S(6), S(14), S(6));
         }
 
         // ------------------------------------------------------------ show / hide
@@ -196,7 +277,9 @@ namespace Pulp
             }
             if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
             Relayout();
-            Show();
+            placing = !wasVisible;
+            try { Show(); } finally { placing = false; }
+            SyncDpi();   // Windows knows best which monitor it ended up on
             Activate();
             Native.ForceForeground(Handle);
             search.Focus();
@@ -209,9 +292,22 @@ namespace Pulp
             var st = app.S;
             var r = new Rectangle(st.WinX, st.WinY, st.WinW, st.WinH);
             bool onScreen = st.WinW > 0 && Screen.AllScreens.Any(sc => sc.WorkingArea.IntersectsWith(new Rectangle(r.X + S(40), r.Y + S(10), Math.Max(1, r.Width - S(80)), S(30))));
-            if (onScreen) { Bounds = r; return; }
-            var wa = Screen.FromPoint(Cursor.Position).WorkingArea;
-            Location = new Point(wa.X + (wa.Width - Width) / 2, wa.Y + (wa.Height - Height) / 2);
+            placing = true;
+            try
+            {
+                if (onScreen)
+                {
+                    ApplyDpi(Dpi.ForRect(r), null);   // sizes for that monitor; the saved size is kept as it was
+                    Bounds = r;
+                    return;
+                }
+                var wa = Screen.FromPoint(Cursor.Position).WorkingArea;
+                placing = false;
+                ApplyDpi(Dpi.ForPoint(Cursor.Position), null);
+                placing = true;
+                Location = new Point(wa.X + (wa.Width - Width) / 2, wa.Y + (wa.Height - Height) / 2);
+            }
+            finally { placing = false; }
         }
 
         public void SaveBounds()
@@ -231,6 +327,13 @@ namespace Pulp
             Hide();
             LastHidden = DateTime.Now;
             if (restore && app.ValidTarget(Target)) Native.SetForegroundWindow(Target);
+        }
+
+        // Keep on top (the button at the right of the filters): saved, applied at once
+        public void SetKeepOnTop(bool on)
+        {
+            TopMost = on;
+            Invalidate();
         }
 
         public bool RecentlyActive => Form.ActiveForm == this || (DateTime.Now - lastDeactivated).TotalMilliseconds < 400;
@@ -461,7 +564,7 @@ namespace Pulp
 
         void IconButton(Graphics g, string glyph, Rectangle r, string key, Action click, Font f = null, Color? color = null)
         {
-            if (hover == key) Theme.Fill(g, r, Theme.CardHover, S(6));
+            if (hover == key) Theme.Fill(g, r, Theme.CardHover, S(8));
             TextRenderer.DrawText(g, glyph, f ?? fIcon, r, color ?? (hover == key ? Theme.Text : Theme.Sub), C);
             AddHit(r, key, click);
         }
@@ -469,8 +572,7 @@ namespace Pulp
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics;
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+            Theme.Crisp(g);   // grayscale text, no ClearType fringes
             g.Clear(Theme.Bg);
             hits.Clear();
 
@@ -481,8 +583,8 @@ namespace Pulp
                 string head = query.Length > 0 ? "No matches" : filter != 0 ? "No " + FilterNames[filter].ToLowerInvariant() + " yet" : app.S.Paused ? "Recording is paused" : "Nothing copied yet";
                 string sub = query.Length > 0 ? "Try fewer words" + (filter != 0 ? ", or switch back to All" : "") : filter == 5 ? "Pin anything with Ctrl+P" : "Copy some text, a link, files or a screenshot";
                 int ey = lr.Y + Math.Min(S(150), lr.Height / 3);
-                TextRenderer.DrawText(g, head, fBody, new Rectangle(0, ey, W, S(26)), Theme.Sub, C);
-                TextRenderer.DrawText(g, sub, fSmall, new Rectangle(0, ey + S(30), W, S(22)), Theme.Dim, C);
+                TextRenderer.DrawText(g, head, fTitle, new Rectangle(0, ey, W, S(28)), Theme.Text, C);
+                TextRenderer.DrawText(g, sub, fMeta, new Rectangle(0, ey + S(30), W, S(24)), Theme.Sub, C);
             }
             else
             {
@@ -492,7 +594,7 @@ namespace Pulp
                     int y = lr.Y + tops[i] - scrollY, h = RowH(rows[i]);
                     if (y + h < lr.Y) continue;
                     if (y > lr.Bottom) break;
-                    DrawRow(g, i, new Rectangle(Pad - S(2), y + S(1), W - Pad * 2 + S(4) - S(4), h - S(3)), lr);
+                    DrawRow(g, i, new Rectangle(S(10), y + S(2), W - S(20), h - S(4)), lr);
                 }
                 g.ResetClip();
                 if (totalH > ListH)
@@ -515,37 +617,41 @@ namespace Pulp
 
             // search
             var sf = SearchField;
-            Theme.Fill(g, sf, Theme.Field, S(8));
-            if (search.Focused) Theme.Stroke(g, sf, Theme.FocusEdge, S(8), Math.Max(1, s));
-            else Theme.Edge(g, sf, S(8), s);
-            TextRenderer.DrawText(g, Theme.GSearch, fIconSmall, new Rectangle(sf.X + S(8), sf.Y, S(24), sf.Height), Theme.Dim, C);
+            Theme.Fill(g, sf, Theme.Field, S(10));
+            if (search.Focused) Theme.Stroke(g, sf, Theme.FocusEdge, S(10), Math.Max(1, s));
+            else Theme.Edge(g, sf, S(10), s);
+            TextRenderer.DrawText(g, Theme.GSearch, fIconSmall, new Rectangle(sf.X + S(10), sf.Y, S(24), sf.Height), Theme.Sub, C);
             IconButton(g, Theme.GMore, MenuButton, "menu", () => app.ShowMainMenu(PointToScreen(new Point(MenuButton.Right - S(4), MenuButton.Bottom))));
 
-            // filter buttons
-            int cx = Pad, cy = S(62), ch = S(30);
-            for (int i = 0; i < FilterNames.Length; i++)
+            // filter buttons: the picked one is an accent pill, the rest plain text (a soft fill under the mouse)
+            for (int i = 0; i < FilterNames.Length && chips != null; i++)
             {
-                var f = i == filter ? fChipSel : fChip;
-                int cw = TextRenderer.MeasureText(g, FilterNames[i], f, Size.Empty, TextFormatFlags.NoPadding).Width + S(26);
-                if (cx + cw > W - Pad) break;
-                var cr = new Rectangle(cx, cy, cw, ch);
+                var cr = chips.Chips[i];
                 string key = "chip:" + i;
-                if (i == filter) Theme.Fill(g, cr, Theme.Accent, ch / 2f);
-                else { Theme.Fill(g, cr, hover == key ? Theme.CardHover : Theme.Card, ch / 2f); Theme.Edge(g, cr, ch / 2f, s); }
-                TextRenderer.DrawText(g, FilterNames[i], f, cr, i == filter ? Theme.Ink : hover == key ? Theme.Text : Theme.Sub, C);
+                bool on = i == filter;
+                if (on) Theme.Fill(g, cr, Theme.Accent, cr.Height / 2f);
+                else if (hover == key) Theme.Fill(g, cr, Theme.ChipHover, cr.Height / 2f);
+                TextRenderer.DrawText(g, FilterNames[i], on ? fChipSel : fChip, cr, on ? Theme.Ink : hover == key ? Theme.Text : Theme.Sub, C);
                 int idx = i;
                 AddHit(cr, key, () => SetFilter(idx));
-                cx += cw + S(6);
             }
 
-            // footer
-            using (var p = new Pen(Theme.Border, Math.Max(1, s))) g.DrawLine(p, Pad, Ht - FooterH, W - Pad, Ht - FooterH);
-            var fr = new Rectangle(Pad + S(4), Ht - FooterH, W - Pad * 2 - S(8), FooterH);
+            // Keep on top: off = dim icon, no fill; on = accent fill with a dark icon
+            var ob = OnTopButton;
+            bool top = app.S.KeepOnTop;
+            if (top) Theme.Fill(g, ob, hover == "ontop" ? Theme.AccentHover : Theme.Accent, S(8));
+            else if (hover == "ontop") Theme.Fill(g, ob, Theme.ChipHover, S(8));
+            float ib = S(16);
+            Theme.DrawOnTopIcon(g, new RectangleF(ob.X + (ob.Width - ib) / 2f, ob.Y + (ob.Height - ib) / 2f, ib, ib),
+                top ? Theme.Ink : hover == "ontop" ? Theme.Text : Theme.Sub, s);
+            AddHit(ob, "ontop", () => app.SetKeepOnTop(!app.S.KeepOnTop));
+
+            // footer (no divider line)
+            var fr = new Rectangle(Pad + S(5), Ht - FooterH, W - Pad * 2 - S(10), FooterH);
             string left = app.S.Paused ? "Paused · not recording" : Filtering ? rows.Count + (more ? "+" : "") + " found" : count.ToString("N0") + (count == 1 ? " item" : " items");
-            int lw = TextRenderer.MeasureText(g, left, fSmall, Size.Empty, TextFormatFlags.NoPadding).Width;
             bool zoomNote = DateTime.UtcNow.Ticks < zoomNoteUntil;
             if (zoomNote) left = "Zoom " + app.S.Zoom + "%" + (app.S.Zoom == Zoom.Normal ? "" : "  ·  Ctrl+0 to reset");
-            TextRenderer.DrawText(g, left, fSmall, fr, zoomNote || app.S.Paused ? Theme.AccentText : Theme.Dim, L);
+            TextRenderer.DrawText(g, left, fMeta, fr, zoomNote || app.S.Paused ? Theme.AccentText : Theme.Sub, L);
         }
 
         string TargetName()
@@ -565,29 +671,29 @@ namespace Pulp
             string rowKey = "row:" + it.Id, actPrefix = "act:" + it.Id + ":";
             bool hov = hover == rowKey || (hover != null && hover.StartsWith(actPrefix, StringComparison.Ordinal));
 
-            if (selected) { Theme.Fill(g, r, Theme.Card, S(8)); Theme.Edge(g, r, S(8), s); }
-            else if (hov) Theme.Fill(g, r, Theme.CardSoft, S(8));
-            if (selected) Theme.Fill(g, new Rectangle(r.X + S(3), r.Y + S(12), S(3), r.Height - S(24)), Theme.Accent, S(1.5f));
+            if (selected) { Theme.Fill(g, r, Theme.Card, S(12)); Theme.Edge(g, r, S(12), s); }
+            else if (hov) Theme.Fill(g, r, Theme.CardSoft, S(12));
+            if (selected) Theme.Fill(g, new Rectangle(r.X + S(5), r.Y + S(13), S(3), r.Height - S(26)), Theme.Accent, S(1.5f));
             AddHit(Rectangle.Intersect(r, clip), rowKey, () => app.Use(it, false, false, Target), pt => app.ShowRowMenu(it, PointToScreen(pt)), it);
 
-            int x = r.X + S(12);
+            int x = r.X + S(16);
             if (it.Kind == Kind.Image)
             {
-                var tb = new Rectangle(x, r.Y + S(8), S(120), r.Height - S(16));
+                var tb = new Rectangle(x, r.Y + S(6), S(126), r.Height - S(12));
                 DrawThumb(g, it, tb);
-                x = tb.Right + S(12);
+                x = tb.Right + S(17);
             }
             else
             {
+                // no box behind the icon, just the glyph
                 var ib = new Rectangle(x, r.Y + (r.Height - S(36)) / 2, S(36), S(36));
-                Theme.Fill(g, ib, selected ? Theme.IconBgSel : Theme.IconBg, S(7));
                 string glyph = it.Kind == Kind.Link ? Theme.GLink : it.Kind == Kind.Files ? Theme.GFolder : Theme.GText;
                 TextRenderer.DrawText(g, glyph, fIconRow, ib, it.Kind == Kind.Link ? Theme.AccentText : Theme.Sub, C);
-                x = ib.Right + S(12);
+                x = ib.Right + S(16);
             }
 
             // right side: actions on hover, pin marker otherwise
-            int right = r.Right - S(8);
+            int right = r.Right - S(10);
             if (hov)
             {
                 var acts = new List<Tuple<string, string, Action>>();
@@ -600,12 +706,12 @@ namespace Pulp
                     acts.Add(Tuple.Create(Theme.GUndo, "orig", (Action)(() => app.CopyOriginal(it))));
                 acts.Add(Tuple.Create(it.Pinned ? Theme.GUnpin : Theme.GPin, "pin", (Action)(() => app.TogglePin(it))));
                 acts.Add(Tuple.Create(Theme.GDelete, "del", (Action)(() => app.DeleteItem(it))));
-                int bw = S(28), bx = right - bw * acts.Count, by = r.Y + (r.Height - bw) / 2;
+                int bw = S(30), bx = right - bw * acts.Count, by = r.Y + (r.Height - bw) / 2;
                 foreach (var a in acts)
                 {
                     var br = new Rectangle(bx, by, bw, bw);
                     string key = actPrefix + a.Item2;
-                    if (hover == key) Theme.Fill(g, br, Theme.CardHover, S(6));
+                    if (hover == key) Theme.Fill(g, br, Theme.CardHover, S(8));
                     Color c = a.Item2 == "pin" && it.Pinned ? Theme.AccentText : hover == key ? Theme.Text : Theme.Sub;
                     TextRenderer.DrawText(g, a.Item1, fIconSmall, br, c, C);
                     AddHit(Rectangle.Intersect(br, clip), key, a.Item3, null, it);
@@ -619,50 +725,56 @@ namespace Pulp
                 right -= S(26);
             }
 
-            int ty = it.Kind == Kind.Image ? r.Y + S(22) : r.Y + S(9);
-            string title = Title(it);
-            if (Theme.HasArabic(title))
-                TextRenderer.DrawText(g, title, fBodyAr, new Rectangle(x, ty, right - x, S(26)), Theme.Text,
-                    Theme.RtlFirst(title) ? (L & ~TextFormatFlags.Left) | TextFormatFlags.Right | TextFormatFlags.RightToLeft : L);
-            else TextRenderer.DrawText(g, title, fBody, new Rectangle(x, ty, right - x, S(26)), Theme.Text, L);
-            var mr = new Rectangle(x, ty + S(28), right - x, S(21));
+            // title + grey detail line, centred as a block in the row
+            int titleH = S(24), metaH = S(20), gap = S(3);
+            int ty = r.Y + (r.Height - (titleH + gap + metaH)) / 2;
+            MixedText.Draw(g, Title(it), Weight.SemiBold, TitlePt, s, new Rectangle(x, ty, right - x, titleH), Theme.Text);
+            var mr = new Rectangle(x, ty + titleH + gap, right - x, metaH);
             string meta = Meta(it);
             if (it.Original != null)
             {
                 // cleaned links get an accent tag; the undo button (hover) copies the original
                 const string tag = "cleaned";
-                int tw = TextRenderer.MeasureText(g, tag, fSmall, Size.Empty, TextFormatFlags.NoPadding | TextFormatFlags.SingleLine).Width;
-                TextRenderer.DrawText(g, tag, fSmall, new Rectangle(mr.X, mr.Y, tw + S(2), mr.Height), Theme.AccentText, L);
+                int tw = TextRenderer.MeasureText(g, tag, fMeta, Size.Empty, TextFormatFlags.NoPadding | TextFormatFlags.SingleLine).Width;
+                TextRenderer.DrawText(g, tag, fMeta, new Rectangle(mr.X, mr.Y, tw + S(2), mr.Height), Theme.AccentText, L);
                 mr = new Rectangle(mr.X + tw + S(2), mr.Y, Math.Max(0, mr.Width - tw - S(2)), mr.Height);
                 meta = "  ·  " + meta;
             }
-            TextRenderer.DrawText(g, meta, fSmall, mr, selected ? Theme.Sub : Theme.Dim, L);
+            MixedText.Draw(g, meta, Weight.Medium, MetaPt, s, mr, Theme.Sub);
         }
 
         void DrawThumb(Graphics g, Item it, Rectangle box)
         {
-            Theme.Fill(g, box, Theme.ThumbBg, S(6));
-            var bmp = thumbs.Get(it.Img);
+            Theme.Fill(g, box, Theme.ThumbBg, S(8));
+            Theme.Edge(g, box, S(8), s);
+            var inner = Rectangle.Inflate(box, -S(4), -S(4));
+            // the size the picture should have here: fitted in the box, never bigger than the picture itself
+            int ow = it.W > 0 ? it.W : inner.Width, oh = it.H > 0 ? it.H : inner.Height;
+            double k = Math.Min(1.0, Math.Min((double)inner.Width / ow, (double)inner.Height / oh));
+            var want = new Size(Math.Max(1, (int)Math.Round(ow * k)), Math.Max(1, (int)Math.Round(oh * k)));
+            var bmp = thumbs.Get(it.Img, want, it.W, it.H);
             if (bmp == null)
             {
-                TextRenderer.DrawText(g, Theme.GImage, fIcon, box, Theme.Dim, C);
+                TextRenderer.DrawText(g, Theme.GImage, fIcon, box, Theme.Sub, C);
                 return;
             }
-            double k = Math.Min((double)box.Width / bmp.Width, (double)box.Height / bmp.Height);
-            int w = Math.Max(1, (int)(bmp.Width * k)), h = Math.Max(1, (int)(bmp.Height * k));
-            var dr = new Rectangle(box.X + (box.Width - w) / 2, box.Y + (box.Height - h) / 2, w, h);
+            // drawn at the wanted size or smaller: a small saved thumbnail is never stretched up
+            // (a sharp copy from the full image is made in the background when the box needs more pixels)
+            double kb = Math.Min(1.0, Math.Min((double)want.Width / bmp.Width, (double)want.Height / bmp.Height));
+            int w = Math.Max(1, (int)Math.Round(bmp.Width * kb)), h = Math.Max(1, (int)Math.Round(bmp.Height * kb));
+            var dr = new Rectangle(inner.X + (inner.Width - w) / 2, inner.Y + (inner.Height - h) / 2, w, h);
             var state = g.Save();
-            using (var path = Theme.Round(box, S(6)))
+            using (var path = Theme.Round(inner, S(5)))
             {
                 g.SetClip(path, CombineMode.Intersect);
+                bool exact = w == bmp.Width && h == bmp.Height;
                 // full quality at rest; a cheaper filter while gliding keeps every frame on time
                 bool gliding = scrollAnim.Enabled || touchIdle.Enabled;
-                g.InterpolationMode = gliding ? InterpolationMode.Bilinear : InterpolationMode.HighQualityBicubic;
-                g.PixelOffsetMode = gliding ? PixelOffsetMode.HighSpeed : PixelOffsetMode.HighQuality;
-                g.DrawImage(bmp, dr);
+                g.InterpolationMode = exact ? InterpolationMode.NearestNeighbor : gliding ? InterpolationMode.Bilinear : InterpolationMode.HighQualityBicubic;
+                g.PixelOffsetMode = exact || gliding ? PixelOffsetMode.HighSpeed : PixelOffsetMode.HighQuality;
+                g.DrawImage(bmp, dr, 0, 0, bmp.Width, bmp.Height, GraphicsUnit.Pixel);
             }
             g.Restore(state);
-            Theme.Stroke(g, box, Theme.ThumbEdge, S(6), Math.Max(1, s));
         }
 
         static string Collapse(string s, int max = 160)
@@ -835,7 +947,7 @@ namespace Pulp
             {
                 hover = k;
                 Invalidate();
-                string label = TipFor(k, h?.Row);
+                string label = k == "ontop" ? (app.S.KeepOnTop ? "Stop keeping on top" : "Keep on top") : TipFor(k, h?.Row);
                 if (label != tip.GetToolTip(this)) tip.SetToolTip(this, label);
             }
             Cursor = h != null ? Cursors.Hand : Cursors.Default;
@@ -920,6 +1032,7 @@ namespace Pulp
         {
             if (key == null) return null;
             if (key == "menu") return "Menu";
+            if (key == "ontop") return null;   // set by the caller: depends on the setting
             if (key.StartsWith("chip:", StringComparison.Ordinal)) return "Ctrl+" + (int.Parse(key.Substring(5)) + 1) + "  (Tab cycles)";
             int i = key.LastIndexOf(':');
             if (!key.StartsWith("act:", StringComparison.Ordinal) || i < 0) return null;
@@ -950,21 +1063,63 @@ namespace Pulp
         public void FocusSearch() { if (Visible) search.Focus(); }
     }
 
-    // small LRU of decoded thumbnails
+    // Small LRU of decoded thumbnails, plus sharp copies made from the full image when a box needs more
+    // pixels than the saved thumbnail has (high zoom / high DPI). Those are made in the background at
+    // exactly the box size, so scrolling only ever copies them 1:1. Nothing is ever scaled up.
     class ThumbCache
     {
         readonly Store store;
         readonly int cap;
-        readonly Dictionary<string, LinkedListNode<Tuple<string, Bitmap>>> map = new Dictionary<string, LinkedListNode<Tuple<string, Bitmap>>>();
-        readonly LinkedList<Tuple<string, Bitmap>> lru = new LinkedList<Tuple<string, Bitmap>>();
-        readonly HashSet<string> missing = new HashSet<string>();
+        readonly Action repaint;
+        readonly Lru small, sharp;
+        readonly HashSet<string> missing = new HashSet<string>(), pending = new HashSet<string>();
+        int epoch;
+        TaskScheduler ui;
 
-        public ThumbCache(Store s, int capacity) { store = s; cap = capacity; }
+        public ThumbCache(Store s, int capacity, Action onSharpReady)
+        {
+            store = s; cap = capacity; repaint = onSharpReady;
+            small = new Lru(capacity);
+            sharp = new Lru(32);
+        }
 
-        public Bitmap Get(string img)
+        // img: stored file name; want: the size it is drawn at; origW/H: the picture's real size
+        public Bitmap Get(string img, Size want, int origW, int origH)
+        {
+            var b = Small(img);
+            if (b == null) return null;
+            if (b.Width >= want.Width && b.Height >= want.Height) return b;    // big enough: only ever scaled down
+            if (origW > 0 && origH > 0 && origW <= b.Width && origH <= b.Height) return b;   // the picture itself is this small
+            string key = img + "@" + want.Width + "x" + want.Height;
+            var hit = sharp.Get(key);
+            if (hit != null) return hit;
+            if (!pending.Contains(key))
+            {
+                pending.Add(key);
+                int ep = epoch;
+                if (ui == null) ui = TaskScheduler.FromCurrentSynchronizationContext();
+                Task.Run(() =>
+                {
+                    string p = store.ImagePath(img);
+                    if (!File.Exists(p)) return null;
+                    using (var full = ImageTools.Load(p)) return ImageTools.Thumb(full, want.Width, want.Height);
+                }).ContinueWith(t =>
+                {
+                    pending.Remove(key);
+                    if (t.IsFaulted || t.Result == null) return;
+                    if (ep != epoch) { t.Result.Dispose(); return; }
+                    sharp.Add(key, t.Result);
+                    repaint?.Invoke();
+                }, ui);
+            }
+            return b;   // until the sharp copy is ready (a moment), drawn at its own size
+        }
+
+        Bitmap Small(string img)
         {
             if (string.IsNullOrEmpty(img) || missing.Contains(img)) return null;
-            if (map.TryGetValue(img, out var node)) { lru.Remove(node); lru.AddFirst(node); return node.Value.Item2; }
+            var hit = small.Get(img);
+            if (hit != null) return hit;
             Bitmap b = null;
             try
             {
@@ -978,22 +1133,45 @@ namespace Pulp
             }
             catch { b = null; }
             if (b == null) { missing.Add(img); return null; }
-            var n = lru.AddFirst(Tuple.Create(img, b));
-            map[img] = n;
-            Trim(cap);
+            small.Add(img, b);
             return b;
         }
 
         public void Trim(int keep, bool forgetMissing = false)
         {
-            while (lru.Count > keep)
+            small.Trim(keep);
+            sharp.Trim(forgetMissing ? 0 : Math.Min(keep, 32));
+            if (forgetMissing) { missing.Clear(); epoch++; }
+        }
+
+        sealed class Lru
+        {
+            readonly int cap;
+            readonly Dictionary<string, LinkedListNode<Tuple<string, Bitmap>>> map = new Dictionary<string, LinkedListNode<Tuple<string, Bitmap>>>();
+            readonly LinkedList<Tuple<string, Bitmap>> list = new LinkedList<Tuple<string, Bitmap>>();
+            public Lru(int capacity) { cap = capacity; }
+            public Bitmap Get(string k)
             {
-                var last = lru.Last;
-                lru.RemoveLast();
-                map.Remove(last.Value.Item1);
-                last.Value.Item2.Dispose();
+                if (!map.TryGetValue(k, out var node)) return null;
+                list.Remove(node); list.AddFirst(node);
+                return node.Value.Item2;
             }
-            if (forgetMissing) missing.Clear();
+            public void Add(string k, Bitmap b)
+            {
+                if (map.TryGetValue(k, out var old)) { list.Remove(old); old.Value.Item2.Dispose(); }
+                map[k] = list.AddFirst(Tuple.Create(k, b));
+                Trim(cap);
+            }
+            public void Trim(int keep)
+            {
+                while (list.Count > keep)
+                {
+                    var last = list.Last;
+                    list.RemoveLast();
+                    map.Remove(last.Value.Item1);
+                    last.Value.Item2.Dispose();
+                }
+            }
         }
     }
 }

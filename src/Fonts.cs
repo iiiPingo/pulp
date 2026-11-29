@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Text;
 using System.IO;
@@ -6,48 +7,55 @@ using System.Runtime.InteropServices;
 
 namespace Pulp
 {
-    // IBM Plex Sans + IBM Plex Sans Arabic ship inside Pulp.exe (src/fonts, SIL Open Font License).
-    // They are loaded for this process only, never installed on the PC.
+    enum Weight { Medium, SemiBold, Bold }
+
+    // Inter (English) + Noto Sans Arabic (Arabic) ship inside Pulp.exe (src/fonts, SIL Open Font License).
+    // Official static, hinted TTFs in three weights each. They are loaded for this process only, never installed.
     // Two registrations are needed: GDI+ (Font objects) uses the PrivateFontCollection,
     // and GDI (TextRenderer, TextBox) finds the same fonts by name through AddFontMemResourceEx.
     static class Fonts
     {
-        public const string Sans = "IBM Plex Sans", SansSemi = "IBM Plex Sans SmBld",
-            Arabic = "IBM Plex Sans Arabic", ArabicSemi = "IBM Plex Sans Arabic SmBld";
+        // family names as Windows sees them (name table ID 1). Bold is the "Bold" style of the plain family.
+        public const string Sans = "Inter", SansMedium = "Inter Medium", SansSemi = "Inter SemiBold",
+            Arabic = "Noto Sans Arabic", ArabicMedium = "Noto Sans Arabic Med", ArabicSemi = "Noto Sans Arabic SemBd";
         public static readonly string[] Files = {
-            "IBMPlexSans-Regular.ttf", "IBMPlexSans-SemiBold.ttf",
-            "IBMPlexSansArabic-Regular.ttf", "IBMPlexSansArabic-SemiBold.ttf" };
+            "Inter-Medium.ttf", "Inter-SemiBold.ttf", "Inter-Bold.ttf",
+            "NotoSansArabic-Medium.ttf", "NotoSansArabic-SemiBold.ttf", "NotoSansArabic-Bold.ttf" };
 
         static readonly PrivateFontCollection pfc = new PrivateFontCollection();
         static bool loaded;
+        static readonly object gate = new object();
 
         [DllImport("gdi32.dll")]
         static extern IntPtr AddFontMemResourceEx(IntPtr pbFont, uint cbFont, IntPtr pdv, out uint pcFonts);
 
         static void Load()
         {
-            if (loaded) return;
-            loaded = true;
-            var asm = typeof(Fonts).Assembly;
-            foreach (var name in Files)
+            lock (gate)
             {
-                try
+                if (loaded) return;
+                loaded = true;
+                var asm = typeof(Fonts).Assembly;
+                foreach (var name in Files)
                 {
-                    byte[] data;
-                    using (var s = asm.GetManifestResourceStream("Pulp.Fonts." + name))
+                    try
                     {
-                        if (s == null) continue;
-                        using (var ms = new MemoryStream()) { s.CopyTo(ms); data = ms.ToArray(); }
+                        byte[] data;
+                        using (var s = asm.GetManifestResourceStream("Pulp.Fonts." + name))
+                        {
+                            if (s == null) continue;
+                            using (var ms = new MemoryStream()) { s.CopyTo(ms); data = ms.ToArray(); }
+                        }
+                        // GDI+ needs the memory to stay alive for the life of the process: never freed on purpose
+                        IntPtr mem = Marshal.AllocCoTaskMem(data.Length);
+                        Marshal.Copy(data, 0, mem, data.Length);
+                        pfc.AddMemoryFont(mem, data.Length);
+                        try { AddFontMemResourceEx(mem, (uint)data.Length, IntPtr.Zero, out _); }
+                        catch (DllNotFoundException) { }      // not Windows (tests)
+                        catch (EntryPointNotFoundException) { }
                     }
-                    // GDI+ needs the memory to stay alive for the life of the process: never freed on purpose
-                    IntPtr mem = Marshal.AllocCoTaskMem(data.Length);
-                    Marshal.Copy(data, 0, mem, data.Length);
-                    pfc.AddMemoryFont(mem, data.Length);
-                    try { AddFontMemResourceEx(mem, (uint)data.Length, IntPtr.Zero, out _); }
-                    catch (DllNotFoundException) { }      // not Windows (tests)
-                    catch (EntryPointNotFoundException) { }
+                    catch { }   // a font that fails to load just falls back to Segoe UI
                 }
-                catch { }   // a font that fails to load just falls back to Segoe UI
             }
         }
 
@@ -59,11 +67,58 @@ namespace Pulp
             return null;
         }
 
-        public static Font Make(string name, float size, string fallback, FontStyle fallbackStyle = FontStyle.Regular)
+        // family + style for a weight (Bold lives in the plain family as its Bold style)
+        public static string FamilyFor(Weight w, bool arabic)
         {
-            var fam = Family(name);
-            if (fam != null && fam.IsStyleAvailable(FontStyle.Regular)) return new Font(fam, size, FontStyle.Regular, GraphicsUnit.Point);
-            return new Font(fallback, size, fallbackStyle);
+            switch (w)
+            {
+                case Weight.Bold: return arabic ? Arabic : Sans;
+                case Weight.SemiBold: return arabic ? ArabicSemi : SansSemi;
+                default: return arabic ? ArabicMedium : SansMedium;
+            }
+        }
+
+        // points -> pixels at a scale (1 = 96 dpi). Fonts are made in pixels so each window can follow its
+        // own monitor's DPI; a size in points would always use the main screen's DPI.
+        public static float Px(float pt, float scale) => pt * 96f / 72f * scale;
+
+        static readonly Dictionary<string, Font> cache = new Dictionary<string, Font>();
+
+        // shared, cached fonts: never dispose what this returns
+        public static Font Get(Weight w, float pt, float scale, bool arabic = false)
+        {
+            float px = (float)Math.Round(Px(pt, scale) * 4) / 4f;   // quarter pixels, so the cache stays small
+            string key = (int)w + (arabic ? "a" : "l") + px.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture);
+            lock (cache)
+            {
+                if (cache.TryGetValue(key, out var f)) return f;
+                f = Make(w, px, arabic);
+                cache[key] = f;
+                return f;
+            }
+        }
+
+        public static Font Make(Weight w, float px, bool arabic)
+        {
+            var fam = Family(FamilyFor(w, arabic));
+            var style = w == Weight.Bold ? FontStyle.Bold : FontStyle.Regular;
+            if (fam != null && fam.IsStyleAvailable(style)) return new Font(fam, px, style, GraphicsUnit.Pixel);
+            if (fam != null && fam.IsStyleAvailable(FontStyle.Regular)) return new Font(fam, px, FontStyle.Regular, GraphicsUnit.Pixel);
+            return new Font("Segoe UI", px, w == Weight.Medium ? FontStyle.Regular : FontStyle.Bold, GraphicsUnit.Pixel);
+        }
+
+        // a system font by name (icon glyphs, Consolas), cached the same way
+        public static Font Plain(string family, float pt, float scale)
+        {
+            float px = (float)Math.Round(Px(pt, scale) * 4) / 4f;
+            string key = "i" + family + px.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture);
+            lock (cache)
+            {
+                if (cache.TryGetValue(key, out var f)) return f;
+                f = new Font(family, px, FontStyle.Regular, GraphicsUnit.Pixel);
+                cache[key] = f;
+                return f;
+            }
         }
     }
 }

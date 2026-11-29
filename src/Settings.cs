@@ -19,6 +19,7 @@ namespace Pulp
         public bool CleanLinks = true;
         public bool PasteOnEnter = true;
         public bool HideAfterPaste = false;
+        public bool KeepOnTop = false;          // history window stays above other windows (missing or bad value = off)
         public int Zoom = Pulp.Zoom.Normal;     // history window zoom in percent (80-150)
         public int WinX, WinY, WinW, WinH;     // window position/size (0 = not placed yet)
         public int MaxItems = 100000;          // text/link/file items kept (pinned don't count)
@@ -29,13 +30,16 @@ namespace Pulp
         public ThemeMode Theme = ThemeMode.Dark;   // theme=dark|oled|light (anything else = dark)
         public bool FirstRun;
 
-        public static Settings Load()
+        public static Settings Load() => Load(FilePath);
+
+        // a given file: the tests use a temporary one, never the real settings.ini
+        public static Settings Load(string file)
         {
             var s = new Settings();
             try
             {
-                if (!File.Exists(FilePath)) { s.FirstRun = true; return s; }
-                foreach (var line in File.ReadAllLines(FilePath, Encoding.UTF8))
+                if (!File.Exists(file)) { s.FirstRun = true; return s; }
+                foreach (var line in File.ReadAllLines(file, Encoding.UTF8))
                 {
                     int i = line.IndexOf('=');
                     if (i <= 0 || line.TrimStart().StartsWith(";")) continue;
@@ -48,6 +52,7 @@ namespace Pulp
                         case "cleanlinks": s.CleanLinks = v != "0"; break;
                         case "pasteonenter": s.PasteOnEnter = v != "0"; break;
                         case "hideafterpaste": s.HideAfterPaste = v == "1"; break;
+                        case "keepontop": s.KeepOnTop = v == "1"; break;
                         case "zoom": s.Zoom = Pulp.Zoom.Parse(v); break;
                         case "window":
                             var w = v.Split(',');
@@ -67,12 +72,14 @@ namespace Pulp
             return s;
         }
 
-        public void Save()
+        public void Save() => Save(FilePath);
+
+        public void Save(string file)
         {
             try
             {
-                Directory.CreateDirectory(Dir);
-                File.WriteAllText(FilePath, string.Join("\r\n", new[]
+                Directory.CreateDirectory(Path.GetDirectoryName(file));
+                File.WriteAllText(file, string.Join("\r\n", new[]
                 {
                     "; Pulp settings (also editable from the Settings window)",
                     "hotkey=" + Hotkey,
@@ -81,6 +88,7 @@ namespace Pulp
                     "cleanlinks=" + B(CleanLinks),
                     "pasteonenter=" + B(PasteOnEnter),
                     "hideafterpaste=" + B(HideAfterPaste),
+                    "keepontop=" + B(KeepOnTop),
                     "theme=" + Pulp.Theme.ModeName(Theme),
                     "zoom=" + Zoom,
                     "window=" + WinX + "," + WinY + "," + WinW + "," + WinH,

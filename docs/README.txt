@@ -1,7 +1,14 @@
-Pulp 1.4.0
+Pulp 1.5.0
 Clipboard history and link cleaner for Windows.
 
 Run Pulp.exe. Ctrl+Alt+V opens it.
+
+New in 1.5.0:
+- New look: deeper Dark theme, more space, cleaner filters and icons (OLED and Light too)
+- New font: Inter for English, Noto Sans Arabic for Arabic (mixed clips show both properly)
+- Sharper text: no coloured edges, and sharp on every monitor
+- Keep on top: the button at the right end of the filters keeps Pulp above other windows
+- All six filters always show, even in a narrow window or when zoomed in
 
 New in 1.4.0:
 - Themes: Dark (as before), OLED (pure black) and Light. Pick one in Settings > General > Theme. It changes right away.

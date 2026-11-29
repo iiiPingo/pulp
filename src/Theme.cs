@@ -16,16 +16,14 @@ namespace Pulp
         public static Color Bg => P.Bg;               // window canvas
         public static Color Nav => P.Nav;             // settings side menu
         public static Color NavHover => P.NavHover;
-        public static Color Card => P.Card;           // selected row, buttons, filter chips, active nav item
+        public static Color Card => P.Card;           // selected row, buttons, active nav item
         public static Color CardSoft => P.CardSoft;   // row hover
         public static Color CardHi => P.CardHi;       // button hover
         public static Color CardHover => P.CardHover; // icon button hover, pressed / selected button
+        public static Color ChipHover => P.ChipHover; // soft fill behind a filter or the Keep on top button under the mouse
         public static Color Field => P.Field;         // search box, text boxes
         public static Color FieldReadOnly => P.FieldReadOnly;
-        public static Color IconBg => P.IconBg;       // row icon tile
-        public static Color IconBgSel => P.IconBgSel;
         public static Color ThumbBg => P.ThumbBg;     // behind image thumbnails
-        public static Color ThumbEdge => P.ThumbEdge;
         public static Color Border => P.Border;
         public static Color FocusEdge => P.FocusEdge; // search box outline while typing
         public static Color Hairline => P.Hairline;   // 1px edge round cards and buttons (OLED, Light); empty = none (Dark)
@@ -139,40 +137,33 @@ namespace Pulp
 
         public static readonly string IconFont = FontExists("Segoe Fluent Icons") ? "Segoe Fluent Icons" : "Segoe MDL2 Assets";
 
-        // UI text is IBM Plex Sans, bundled inside Pulp (see Fonts.cs). Segoe UI is the fallback.
-        public static Font Ui(float size) => Fonts.Make(Fonts.Sans, size, "Segoe UI");
-        public static Font UiSemi(float size) => Fonts.Make(Fonts.SansSemi, size, "Segoe UI", FontStyle.Bold);
-        public static Font UiTitle(float size) => UiSemi(size);
+        // UI text: Inter for English, Noto Sans Arabic for Arabic, both bundled inside Pulp (Fonts.cs).
+        // Sizes are in points at a scale (1 = 96 dpi, times zoom in the history window); fonts are cached and shared.
+        public static Font Ui(Weight w, float pt, float scale) => Fonts.Get(w, pt, scale);
+        public static Font UiArabic(Weight w, float pt, float scale) => Fonts.Get(w, pt, scale, true);
+        public static Font Icon(float pt, float scale) => Fonts.Plain(IconFont, pt, scale);
+        public const float MenuPt = 10f;   // menus and tooltips: Inter Medium 10pt
 
-        // Arabic text: IBM Plex Sans Arabic, drawn as a pair with Plex Sans so both languages match.
-        public static Font Arabic(float size) => Fonts.Make(Fonts.Arabic, size, "Segoe UI");
-
-        public static bool HasArabic(string t)
+        // grayscale antialiasing with grid fitting: no blue/orange ClearType fringes. TextRenderer (GDI)
+        // follows this hint when it is handed this Graphics, so set it before drawing any text.
+        public static void Crisp(Graphics g)
         {
-            if (string.IsNullOrEmpty(t)) return false;
-            int n = Math.Min(t.Length, 400);
-            for (int i = 0; i < n; i++)
-            {
-                char c = t[i];
-                if ((c >= '\u0600' && c <= '\u06FF') || (c >= '\u0750' && c <= '\u077F') || (c >= '\u08A0' && c <= '\u08FF')
-                    || (c >= '\uFB50' && c <= '\uFDFF') || (c >= '\uFE70' && c <= '\uFEFF')) return true;
-            }
-            return false;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
         }
 
-        // starts with Arabic (first real letter): show it right-aligned, reading right to left
-        public static bool RtlFirst(string t)
+        // Keep on top: two stacked windows, the front one solid. Deliberately unlike the pin used for clips.
+        public static void DrawOnTopIcon(Graphics g, RectangleF box, Color c, float scale)
         {
-            if (string.IsNullOrEmpty(t)) return false;
-            foreach (char c in t)
-            {
-                if (char.IsLetter(c)) return (c >= '\u0590' && c <= '\u08FF') || (c >= '\uFB1D' && c <= '\uFEFF');
-            }
-            return false;
+            float u = Math.Min(box.Width, box.Height) / 16f;   // drawn on a 16-unit grid
+            float x = box.X + (box.Width - 16 * u) / 2, y = box.Y + (box.Height - 16 * u) / 2;
+            float w = Math.Max(1f, 1.4f * scale);
+            Stroke(g, new RectangleF(x + 5.5f * u, y + 1.5f * u, 9 * u, 9 * u), c, 2 * u, w);
+            Fill(g, new RectangleF(x + 1.5f * u, y + 5.5f * u, 9 * u, 9 * u), c, 2 * u);
         }
 
         // Segoe Fluent Icons / MDL2 glyphs
-        public const string GSearch = "", GLink = "", GText = "", GFolder = "", GImage = "",
+        public const string GSearch = "", GLink = "", GText = "", GFolder = "", GImage = "",
             GPin = "", GUnpin = "", GPinned = "", GDelete = "", GSave = "", GCopy = "",
             GMore = "", GPause = "", GUndo = "", GClear = "", GCheck = "";
 
@@ -256,34 +247,33 @@ namespace Pulp
 
     enum ThemeMode { Dark, Oled, Light }
 
-    // every colour the UI draws with, per theme. Dark is the original look, value for value.
+    // every colour the UI draws with, per theme (1.5.0 look: deeper Dark, one secondary text colour)
     sealed class Palette
     {
         public ThemeMode Mode;
-        public Color Bg, Nav, NavHover, Card, CardSoft, CardHi, CardHover, Field, FieldReadOnly, IconBg, IconBgSel, ThumbBg, ThumbEdge,
+        public Color Bg, Nav, NavHover, Card, CardSoft, CardHi, CardHover, ChipHover, Field, FieldReadOnly, ThumbBg,
             Border, FocusEdge, Hairline, ScrollThumb, Text, Sub, Dim, Red, DangerText, MenuBack, MenuHi, MenuSep;
 
-        static Color G(int v) => Color.FromArgb(v, v, v);
         static Color H(int rgb) => Color.FromArgb(255, (rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255);
 
         public static readonly Palette Dark = new Palette
         {
             Mode = ThemeMode.Dark,
-            Bg = G(32), Nav = G(27), NavHover = G(36), Card = G(46), CardSoft = G(39), CardHi = G(52), CardHover = G(58),
-            Field = G(44), FieldReadOnly = G(38), IconBg = G(44), IconBgSel = G(58), ThumbBg = G(24), ThumbEdge = G(56),
-            Border = G(62), FocusEdge = G(62), Hairline = Color.Empty, ScrollThumb = G(62),
-            Text = G(242), Sub = G(165), Dim = G(118), Red = Color.FromArgb(240, 96, 96), DangerText = Color.FromArgb(255, 140, 140),
-            MenuBack = G(40), MenuHi = G(60), MenuSep = G(64),
+            Bg = H(0x181818), Nav = H(0x141414), NavHover = H(0x1E1E1E), Card = H(0x282828), CardSoft = H(0x202020), CardHi = H(0x323232), CardHover = H(0x383838),
+            ChipHover = H(0x262626), Field = H(0x262626), FieldReadOnly = H(0x1F1F1F), ThumbBg = H(0x0E0E0E),
+            Border = H(0x3A3A3A), FocusEdge = H(0x4A4A4A), Hairline = Color.Empty, ScrollThumb = H(0x3C3C3C),
+            Text = H(0xE6E6E6), Sub = H(0xA8A8A8), Dim = H(0xA8A8A8), Red = Color.FromArgb(240, 96, 96), DangerText = Color.FromArgb(255, 140, 140),
+            MenuBack = H(0x232323), MenuHi = H(0x343434), MenuSep = H(0x3A3A3A),
         };
 
         // Discord Onyx style (same as Minibar): pure black canvas, near-black raised surfaces, #1F1F24 hairlines
         public static readonly Palette Oled = new Palette
         {
             Mode = ThemeMode.Oled,
-            Bg = H(0x000000), Nav = H(0x000000), NavHover = H(0x0D0D10), Card = H(0x131316), CardSoft = H(0x0D0D10), CardHi = H(0x1A1A1E), CardHover = H(0x202026),
-            Field = H(0x131316), FieldReadOnly = H(0x0D0D10), IconBg = H(0x131316), IconBgSel = H(0x202026), ThumbBg = H(0x0D0D10), ThumbEdge = H(0x1F1F24),
-            Border = H(0x1F1F24), FocusEdge = H(0x3A3A42), Hairline = H(0x1F1F24), ScrollThumb = H(0x2C2C33),
-            Text = G(242), Sub = G(165), Dim = G(118), Red = Color.FromArgb(240, 96, 96), DangerText = Color.FromArgb(255, 140, 140),
+            Bg = H(0x000000), Nav = H(0x000000), NavHover = H(0x0D0D10), Card = H(0x131316), CardSoft = H(0x0B0B0D), CardHi = H(0x1A1A1E), CardHover = H(0x222228),
+            ChipHover = H(0x131316), Field = H(0x131316), FieldReadOnly = H(0x0D0D10), ThumbBg = H(0x0D0D10),
+            Border = H(0x26262C), FocusEdge = H(0x3A3A42), Hairline = H(0x1F1F24), ScrollThumb = H(0x2C2C33),
+            Text = H(0xE6E6E6), Sub = H(0xA8A8A8), Dim = H(0xA8A8A8), Red = Color.FromArgb(240, 96, 96), DangerText = Color.FromArgb(255, 140, 140),
             MenuBack = H(0x0D0D10), MenuHi = H(0x1C1C21), MenuSep = H(0x1F1F24),
         };
 
@@ -291,11 +281,11 @@ namespace Pulp
         public static readonly Palette Light = new Palette
         {
             Mode = ThemeMode.Light,
-            Bg = H(0xF3F3F3), Nav = H(0xF3F3F3), NavHover = H(0xEAEAEA), Card = H(0xFFFFFF), CardSoft = H(0xF9F9F9), CardHi = H(0xF9F9F9), CardHover = H(0xF0F0F0),
-            Field = H(0xFFFFFF), FieldReadOnly = H(0xF9F9F9), IconBg = H(0xE9E9E9), IconBgSel = H(0xF0F0F0), ThumbBg = H(0xE9E9E9), ThumbEdge = H(0xE0E0E0),
-            Border = H(0xE0E0E0), FocusEdge = H(0xA0A0A0), Hairline = H(0xE0E0E0), ScrollThumb = H(0xC8C8C8),
-            Text = H(0x1B1B1B), Sub = H(0x5C5C5C), Dim = H(0x767676), Red = H(0xC42B1C), DangerText = H(0xC42B1C),
-            MenuBack = H(0xFFFFFF), MenuHi = H(0xF0F0F0), MenuSep = H(0xE0E0E0),
+            Bg = H(0xF3F3F3), Nav = H(0xEDEDED), NavHover = H(0xE4E4E4), Card = H(0xFFFFFF), CardSoft = H(0xF9F9F9), CardHi = H(0xF9F9F9), CardHover = H(0xEDEDED),
+            ChipHover = H(0xE6E6E6), Field = H(0xFFFFFF), FieldReadOnly = H(0xF9F9F9), ThumbBg = H(0xE4E4E4),
+            Border = H(0xD6D6D6), FocusEdge = H(0xA0A0A0), Hairline = H(0xE0E0E0), ScrollThumb = H(0xC0C0C0),
+            Text = H(0x1B1B1B), Sub = H(0x4A4A4A), Dim = H(0x4A4A4A), Red = H(0xC42B1C), DangerText = H(0xC42B1C),
+            MenuBack = H(0xFFFFFF), MenuHi = H(0xEDEDED), MenuSep = H(0xE0E0E0),
         };
 
         public static Palette For(ThemeMode m) => m == ThemeMode.Oled ? Oled : m == ThemeMode.Light ? Light : Dark;
@@ -367,6 +357,7 @@ namespace Pulp
         public DarkRenderer() : base(new DarkColors()) { RoundedEdges = false; }
         protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
         {
+            e.Graphics.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
             e.TextColor = e.Item.Enabled ? (e.Item is ToolStripMenuItem mi && mi.ShortcutKeyDisplayString == e.Text ? Theme.Dim : Theme.Text) : Theme.Dim;
             base.OnRenderItemText(e);
         }
@@ -377,9 +368,10 @@ namespace Pulp
         }
         protected override void OnRenderItemCheck(ToolStripItemImageRenderEventArgs e)
         {
-            using (var f = new Font(Theme.IconFont, 9f))
-                TextRenderer.DrawText(e.Graphics, Theme.GCheck, f, e.ImageRectangle, Theme.AccentText,
-                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+            e.Graphics.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+            float scale = e.Item.Font.Size / Fonts.Px(Theme.MenuPt, 1f);   // menu fonts are made in pixels at the window's scale
+            TextRenderer.DrawText(e.Graphics, Theme.GCheck, Theme.Icon(9f, scale), e.ImageRectangle, Theme.AccentText,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
         }
     }
 }

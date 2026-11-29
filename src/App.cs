@@ -142,6 +142,9 @@ namespace Pulp
         Action balloonAction;
         WinEventHook fgHook;
         int modal;   // >0 while a dialog we opened from the panel is up
+        bool menuFromPanel;
+
+        static Font MenuFont(float scale) => Theme.Ui(Weight.Medium, Theme.MenuPt, scale);
 
         public App(bool startHidden)
         {
@@ -155,8 +158,15 @@ namespace Pulp
             try { AppIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { AppIcon = SystemIcons.Application; }
 
             Panel = new PulpPanel(this);
-            menu = new ContextMenuStrip { Renderer = new DarkRenderer(), Font = Theme.Ui(10f), ShowImageMargin = true };
-            menu.Opening += (o, e) => { BuildMenu(); e.Cancel = false; };
+            menu = new ContextMenuStrip { Renderer = new DarkRenderer(), Font = MenuFont(Dpi.Primary), ShowImageMargin = true };
+            menu.Opening += (o, e) =>
+            {
+                // opened from the tray or from the window: text sized for the monitor it opens on
+                if (!menuFromPanel) menu.Font = MenuFont(Dpi.ForPoint(Cursor.Position));
+                menuFromPanel = false;
+                BuildMenu();
+                e.Cancel = false;
+            };
             menu.Closed += (o, e) => ReleasePanel();
 
             tray = new NotifyIcon { Text = "Pulp", Visible = true, ContextMenuStrip = menu, Icon = TrayArt.Render(S.Paused) };
@@ -245,6 +255,8 @@ namespace Pulp
         public void OnHotkey()
         {
             if (Panel.Visible && Form.ActiveForm == Panel) { Panel.HidePanel(true); return; }
+            // kept on top and showing (after a paste it isn't the active window): the hotkey still hides it
+            if (S.KeepOnTop && Panel.Visible && Panel.WindowState != FormWindowState.Minimized) { Panel.HidePanel(); return; }
             IntPtr fg = Native.GetForegroundWindow();
             if (ValidTarget(fg)) Panel.Target = fg;
             Panel.ShowWindow();
@@ -399,7 +411,7 @@ namespace Pulp
             try
             {
                 bool paste = !copyOnly && S.PasteOnEnter && ValidTarget(target);
-                if (paste && S.HideAfterPaste) Panel.HidePanel();
+                if (paste && S.HideAfterPaste && !S.KeepOnTop) Panel.HidePanel();   // kept on top: stays visible
                 Full f = Store.Get(it.Id);
                 if (f == null) return;
                 Clip.Payload p = f.Kind == Kind.Image ? await Task.Run(() => BuildPayload(f, plain)) : BuildPayload(f, plain);
@@ -525,7 +537,7 @@ namespace Pulp
                         S.SaveFolder = Path.GetDirectoryName(dlg.FileName);
                         S.Save();
                     }
-                    catch (Exception ex) { MessageBox.Show("Couldn't save the image: " + ex.Message, "Pulp"); }
+                    catch (Exception ex) { MessageBox.Show(Panel.Visible ? Panel : null, "Couldn't save the image: " + ex.Message, "Pulp"); }
                 }
                 if (Panel.Visible) { Panel.Activate(); Panel.FocusSearch(); }
             }
@@ -577,7 +589,7 @@ namespace Pulp
         public void OpenSettings(string page = null)
         {
             if (settingsForm != null && !settingsForm.IsDisposed) { settingsForm.Activate(); return; }
-            settingsForm = new SettingsForm(this, page);
+            settingsForm = new SettingsForm(this, page) { TopMost = S.KeepOnTop };   // above Pulp when Pulp is kept on top
             settingsForm.FormClosed += (o, e) => settingsForm = null;
             settingsForm.Show();
             settingsForm.Activate();
@@ -611,6 +623,19 @@ namespace Pulp
             UpdateTray();
             Panel.Invalidate();
             worker.Post(() => { Housekeeping(); Ui(Panel.StoreChanged); });
+        }
+
+        // Keep on top (button at the right of the filter row): applied at once, saved in settings.ini
+        public void SetKeepOnTop(bool on)
+        {
+            try
+            {
+                S.KeepOnTop = on;
+                S.Save();
+                Panel.SetKeepOnTop(on);
+                if (settingsForm != null && !settingsForm.IsDisposed) settingsForm.TopMost = on;
+            }
+            catch (Exception ex) { Log.Crash(ex); }
         }
 
         // Dark / OLED / Light: switches every open window right away and saves the choice
@@ -685,7 +710,7 @@ namespace Pulp
         {
             menu.Items.Clear();
             var open = Mi("Open Pulp", OpenFromTray, keys: S.Hotkey.ToString());
-            open.Font = new Font(menu.Font, FontStyle.Bold);
+            open.Font = Theme.Ui(Weight.SemiBold, Theme.MenuPt, menu.Font.Size / Fonts.Px(Theme.MenuPt, 1f));
             menu.Items.Add(open);
             menu.Items.Add(Mi("Pause recording", () => SetPaused(!S.Paused), true, S.Paused));
             menu.Items.Add(new ToolStripSeparator());
@@ -702,12 +727,14 @@ namespace Pulp
         public void ShowMainMenu(Point screen)
         {
             Panel.SuppressHide = true;
+            menu.Font = MenuFont(Panel.MonitorScale);
+            menuFromPanel = true;
             menu.Show(screen, ToolStripDropDownDirection.BelowLeft);
         }
 
         public void ShowRowMenu(Item it, Point screen)
         {
-            var m = new ContextMenuStrip { Renderer = new DarkRenderer(), Font = menu.Font, ShowImageMargin = false };
+            var m = new ContextMenuStrip { Renderer = new DarkRenderer(), Font = MenuFont(Panel.MonitorScale), ShowImageMargin = false };
             bool canPaste = S.PasteOnEnter && ValidTarget(Panel.Target);
             IntPtr target = Panel.Target;
             if (canPaste) m.Items.Add(Mi("Paste", () => Use(it, false, false, target), keys: "Enter"));
