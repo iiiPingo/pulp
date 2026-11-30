@@ -97,6 +97,7 @@ static class PulpRender
         DpiChange(app, dir);
         Narrow(app, dir);
         SharpThumbs(app);
+        SearchFontChecks(app, dir);
 
         Console.WriteLine(fails == 0 ? "ALL PASSED" : fails + " FAILED");
         return fails == 0 ? 0 : 1;
@@ -406,6 +407,81 @@ static class PulpRender
         }
         Check(first.Width == 256, "until it is ready, the 256px thumbnail is used (drawn at its own size)");
         Check(got != null && got.Width == want.Width && got.Height == want.Height, "big box: a sharp 480x270 copy from the full picture (" + (got == null ? "none" : got.Width + "x" + got.Height) + ")");
+        p.Dispose();
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr w, IntPtr l);
+
+    // search bar: switches cleanly between Inter Medium and Noto Sans Arabic Med with zero ClearType fringes
+    static void SearchFontChecks(App app, string dir)
+    {
+        Theme.SetMode(ThemeMode.Dark);
+        var p = MakePanel(app);
+        var search = (TextBox)typeof(PulpPanel).GetField("search", F).GetValue(p);
+        Func<Rectangle> field = () => (Rectangle)typeof(PulpPanel).GetProperty("SearchField", F).GetValue(p);
+
+        Check(search.Font.Name == Fonts.SansMedium, "search starts with Inter Medium");
+        search.Text = "Meeting moved";
+        Check(search.Font.Name == Fonts.SansMedium && GdiFace(search.Font) == Fonts.SansMedium, "English search uses bundled Inter Medium");
+
+        search.Text = "بسيليبسليبلبي";
+        var sf = field();
+        int margins = (int)SendMessage(search.Handle, 0x00D4 /* EM_GETMARGINS */, IntPtr.Zero, IntPtr.Zero);
+        Check(search.Font.Name == Fonts.ArabicMedium && GdiFace(search.Font) == Fonts.ArabicMedium, "Arabic search uses bundled Noto Sans Arabic Med");
+        Check(search.Top >= sf.Top && search.Bottom <= sf.Bottom, "Arabic search fits vertically inside search box");
+        Check((margins & 0xFFFF) > 0 && ((margins >> 16) & 0xFFFF) > 0, "search box keeps horizontal margins for glyph overhang");
+
+        search.Text = "Zoom اجتماع";
+        Check(search.Font.Name == Fonts.ArabicMedium, "mixed search with Arabic uses Noto Sans Arabic Med");
+
+        // typing Arabic inside English text keeps the caret in the right spot
+        search.Text = "ab";
+        search.SelectionStart = 1;
+        SendMessage(search.Handle, 0x0102 /* WM_CHAR */, (IntPtr)'ب', IntPtr.Zero);
+        Check(search.Text == "aبb" && search.SelectionStart == 2 && search.Font.Name == Fonts.ArabicMedium, "typing Arabic preserves caret position");
+
+        // DPI change keeps Noto Sans Arabic Med and scales it
+        float d0 = (float)typeof(PulpPanel).GetField("dpi", F).GetValue(p);
+        var apply = typeof(PulpPanel).GetMethod("ApplyDpi", F);
+        apply.Invoke(p, new object[] { 2f, (Rectangle?)null });
+        var sf2 = field();
+        Check(search.Font.Name == Fonts.ArabicMedium && Math.Abs(search.Font.Size - Fonts.Px(PulpPanel.SearchPt, 2f)) < 0.3f, "200% DPI keeps and scales Noto Sans Arabic Med");
+        Check(search.Top >= sf2.Top && search.Bottom <= sf2.Bottom, "200% DPI Arabic search fits inside search box");
+        apply.Invoke(p, new object[] { d0, (Rectangle?)null });
+
+        search.Text = "";
+        Check(search.Font.Name == Fonts.SansMedium, "clearing search switches back to Inter Medium");
+
+        // real screen capture with Arabic search text: verify text draws and has zero ClearType fringes
+        p.StartPosition = FormStartPosition.Manual;
+        p.ShowInTaskbar = false;
+        p.TopMost = true;
+        p.Location = new Point(Screen.PrimaryScreen.WorkingArea.Right - p.Width - 60, Screen.PrimaryScreen.WorkingArea.Top + 40);
+        p.Show();
+        p.Activate();
+        search.Text = "بسيليبسليبلبي";
+        for (int i = 0; i < 8; i++) { Application.DoEvents(); System.Threading.Thread.Sleep(25); }
+        p.ActiveControl = null;
+        p.Refresh();
+        Application.DoEvents();
+        System.Threading.Thread.Sleep(200);
+        var origin = p.PointToScreen(Point.Empty);
+        using (var shot = new Bitmap(p.ClientSize.Width, p.ClientSize.Height))
+        {
+            using (var g = Graphics.FromImage(shot)) g.CopyFromScreen(origin, Point.Empty, shot.Size);
+            Save(shot, dir, "search-arabic");
+            var z = field();
+            int pxText = 0, coloured = 0;
+            for (int y = z.Top + 4; y < z.Bottom - 4; y++)
+                for (int x = z.Left + (int)Math.Round(40 * d0); x < z.Right - 10; x++)
+                {
+                    var c = shot.GetPixel(x, y);
+                    int max = Math.Max(c.R, Math.Max(c.G, c.B)), min = Math.Min(c.R, Math.Min(c.G, c.B));
+                    if (max - min <= 6 && c.R > Theme.Field.R + 20) pxText++;
+                    if (c.B - c.R > 16 || c.G - c.R > 16 || c.R - c.B > 16) coloured++;
+                }
+            Check(pxText > 80 && coloured == 0, "Arabic search draws cleanly with zero ClearType fringes (" + pxText + " text px, " + coloured + " coloured)");
+        }
         p.Dispose();
     }
 }

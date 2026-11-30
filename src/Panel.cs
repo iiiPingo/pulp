@@ -18,7 +18,7 @@ namespace Pulp
         float dpi;              // this window's monitor scale (1 = 100%), follows the window between monitors
         float s;                // monitor scale x zoom: every size goes through S()
         readonly CrispTextBox search;
-        Font fTitle, fTitleAr, fMeta, fChip, fChipSel, fSearch, fIcon, fIconSmall, fIconRow;
+        Font fTitle, fTitleAr, fMeta, fChip, fChipSel, fSearch, fSearchAr, fIcon, fIconSmall, fIconRow;
         long zoomNoteUntil;     // footer shows "Zoom 110%" until this tick
         readonly List<Hit> hits = new List<Hit>();
         readonly Timer searchTimer;
@@ -104,7 +104,7 @@ namespace Pulp
             MakeFonts();
             search.KeyDown += SearchKeyDown;
             search.PreviewKeyDown += (o, e) => { if (e.KeyCode == Keys.Tab) e.IsInputKey = true; };
-            search.TextChanged += (o, e) => { searchTimer.Stop(); searchTimer.Start(); };
+            search.TextChanged += (o, e) => { SyncSearchFont(); searchTimer.Stop(); searchTimer.Start(); };
             search.HandleCreated += (o, e) => { try { Native.SendMessage(search.Handle, 0x1501, (IntPtr)1, "Search your clipboard"); } catch { } };
             Controls.Add(search);
 
@@ -143,10 +143,33 @@ namespace Pulp
             fChip = Theme.Ui(Weight.SemiBold, ChipPt, s);
             fChipSel = Theme.Ui(Weight.Bold, ChipPt, s);
             fSearch = Theme.Ui(Weight.Medium, SearchPt, s);
+            fSearchAr = Theme.UiArabic(Weight.Medium, SearchPt, s);
             fIcon = Theme.Icon(11.5f, s);
             fIconSmall = Theme.Icon(10f, s);
             fIconRow = Theme.Icon(14f, s);
-            if (search != null) search.Font = fSearch;   // fonts are shared and cached: never disposed here
+            ApplySearchFont();   // fonts are shared and cached: never disposed here
+        }
+
+        // switch between bundled Inter and Noto Sans Arabic so Arabic search text matches the clips
+        void ApplySearchFont()
+        {
+            if (search == null) return;
+            var want = Bidi.HasArabic(search.Text) ? fSearchAr : fSearch;
+            if (ReferenceEquals(search.Font, want)) return;
+            if (search.IsHandleCreated)
+            {
+                int ss = search.SelectionStart, sl = search.SelectionLength;
+                search.Font = want;
+                search.SelectionStart = Math.Min(ss, search.TextLength);
+                search.SelectionLength = Math.Min(sl, search.TextLength - search.SelectionStart);
+            }
+            else search.Font = want;
+        }
+
+        void SyncSearchFont()
+        {
+            ApplySearchFont();
+            LayoutSearch();
         }
 
         // Ctrl + wheel, Ctrl + = / - / 0. Only this window zooms; its size stays the same.
@@ -217,10 +240,20 @@ namespace Pulp
         void Relayout()
         {
             LayoutChips();
-            var f = SearchField;
-            int x = f.X + S(42);
-            search.SetBounds(x, f.Y + (f.Height - search.PreferredHeight) / 2, Math.Max(S(20), f.Right - x - S(12)), search.PreferredHeight);
+            LayoutSearch();
             ClampScroll();
+        }
+
+        void LayoutSearch()
+        {
+            if (search == null) return;
+            var f = SearchField;
+            int m = S(3);   // room for Arabic glyph overhang on the edges without shifting the text origin
+            search.HorizontalMargin = m;
+            int x = f.X + S(42) - m;
+            var bounds = new Rectangle(x, f.Y + (f.Height - search.PreferredHeight) / 2, Math.Max(S(20), f.Right - x - S(12) + m), search.PreferredHeight);
+            if (search.Bounds != bounds) search.Bounds = bounds;
+            search.ApplyMargins();
         }
 
         // filters left of the Keep on top button: tighter first, a second line only if they still don't fit

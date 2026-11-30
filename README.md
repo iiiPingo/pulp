@@ -14,6 +14,9 @@
 - **Keep on top**: one click keeps the window above everything else.
 - Normal resizable window that hides to the tray, starts with Windows.
 
+## What's new in 1.5.1
+- **Arabic search bar font**: typing Arabic in the search bar now uses **Noto Sans Arabic** to match the rest of the app, instead of falling back to the default system font.
+
 ## What's new in 1.5.0
 - **New look**: a deeper Dark theme, more space, and no boxes behind icons or filters. OLED and Light get the same cleanup; Light has darker grey text so it reads better.
 - **New font**: **Inter** for English and **Noto Sans Arabic** for Arabic. Clips that mix Arabic and English now show each language in its own font, in the right order.

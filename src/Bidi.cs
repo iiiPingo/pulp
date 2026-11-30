@@ -36,6 +36,13 @@ namespace Pulp
         // Arabic punctuation (، ؛ ؟) stays neutral so it follows the text around it; harakat are part of the letter
         static bool IsArabicMark(char c) => char.GetUnicodeCategory(c) == System.Globalization.UnicodeCategory.NonSpacingMark;
 
+        public static bool HasArabic(string t)
+        {
+            if (string.IsNullOrEmpty(t)) return false;
+            foreach (char c in t) if (IsArabic(c)) return true;
+            return false;
+        }
+
         public static bool HasRtl(string t)
         {
             if (string.IsNullOrEmpty(t)) return false;

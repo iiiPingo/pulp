@@ -1,7 +1,10 @@
-Pulp 1.5.0
+Pulp 1.5.1
 Clipboard history and link cleaner for Windows.
 
 Run Pulp.exe. Ctrl+Alt+V opens it.
+
+New in 1.5.1:
+- Typing Arabic in the search bar now uses Noto Sans Arabic to match the rest of the app
 
 New in 1.5.0:
 - New look: deeper Dark theme, more space, cleaner filters and icons (OLED and Light too)

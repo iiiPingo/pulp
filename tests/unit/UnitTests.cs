@@ -186,6 +186,7 @@ static class UnitTests
         Check(Show("مرحبا!") == "RTL L<!|A<مرحبا", "an ASCII ! after Arabic sits at the left end, in Inter: " + Show("مرحبا!"));
         Check(Bidi.RtlParagraph("  123 مرحبا") && !Bidi.RtlParagraph("123"), "the first letter decides the direction, digits and spaces don't");
         Check(Bidi.HasRtl("abc د") && !Bidi.HasRtl("abc def"), "finds Arabic anywhere");
+        Check(Bidi.HasArabic("بسيليبسليبلبي") && Bidi.HasArabic("Zoom اجتماع") && !Bidi.HasArabic("Search your clipboard") && !Bidi.HasArabic("123 !?") && !Bidi.HasArabic(""), "HasArabic detects Arabic script for search font switching");
         Check(Bidi.Prefix("ab😀cd", 3) == "ab", "never cuts an emoji in half");
         var all = Bidi.Runs("x مرحبا y 12 مع السلامة!", out _);
         Check(all.Sum(x => x.Length) == "x مرحبا y 12 مع السلامة!".Length && all.All(x => x.Length > 0), "runs cover every character exactly once");
