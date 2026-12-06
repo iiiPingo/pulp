@@ -150,6 +150,7 @@ namespace Pulp
         {
             ui = SynchronizationContext.Current;
             S = Settings.Load();
+            Motion.SmoothUiEnabled = S.SmoothUi;
             Theme.SetMode(S.Theme);
             Store = OpenStore();
             Cleaner = LinkCleaner.LoadDefault();
@@ -619,10 +620,24 @@ namespace Pulp
 
         public void SettingsChanged()
         {
+            Motion.SmoothUiEnabled = S.SmoothUi;
             S.Save();
             UpdateTray();
             Panel.Invalidate();
             worker.Post(() => { Housekeeping(); Ui(Panel.StoreChanged); });
+        }
+
+        // Smooth UI: applied immediately when toggled in Settings, saved in settings.ini
+        public void SetSmoothUi(bool on)
+        {
+            try
+            {
+                S.SmoothUi = on;
+                Motion.SmoothUiEnabled = on;
+                S.Save();
+                Panel.Invalidate();
+            }
+            catch (Exception ex) { Log.Crash(ex); }
         }
 
         // Keep on top (button at the right of the filter row): applied at once, saved in settings.ini

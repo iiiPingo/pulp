@@ -102,6 +102,7 @@ namespace Pulp
 
             search = new CrispTextBox { BorderStyle = BorderStyle.None, BackColor = Theme.Field, ForeColor = Theme.Text };
             MakeFonts();
+            TextInputs.Attach(search);
             search.KeyDown += SearchKeyDown;
             search.PreviewKeyDown += (o, e) => { if (e.KeyCode == Keys.Tab) e.IsInputKey = true; };
             search.TextChanged += (o, e) => { SyncSearchFont(); searchTimer.Stop(); searchTimer.Start(); };
@@ -537,6 +538,7 @@ namespace Pulp
         // ------------------------------------------------------------ keyboard
         void SearchKeyDown(object o, KeyEventArgs e)
         {
+            if (e.Handled) return;
             bool handled = true;
             var it = Selected;
             switch (e.KeyCode)
@@ -563,19 +565,7 @@ namespace Pulp
                 case Keys.P when e.Control: if (it != null) app.TogglePin(it); break;
                 case Keys.C when e.Control && search.SelectionLength == 0: if (it != null) app.Use(it, false, true, IntPtr.Zero); break;
                 case Keys.S when e.Control: if (it != null && it.Kind == Kind.Image) app.SaveImageAs(it); break;
-                case Keys.Delete when e.Shift || search.Text.Length == 0: if (it != null) app.DeleteItem(it); break;
-                case Keys.Back when e.Control:
-                    {
-                        // TextBox would insert a box character; delete the previous word instead
-                        int c = search.SelectionStart;
-                        if (search.SelectionLength > 0) { search.SelectedText = ""; break; }
-                        int i = c;
-                        while (i > 0 && char.IsWhiteSpace(search.Text[i - 1])) i--;
-                        while (i > 0 && !char.IsWhiteSpace(search.Text[i - 1])) i--;
-                        search.Text = search.Text.Remove(i, c - i);
-                        search.SelectionStart = i;
-                        break;
-                    }
+                case Keys.Delete when !e.Control && (e.Shift || search.Text.Length == 0): if (it != null) app.DeleteItem(it); break;
                 default: handled = false; break;
             }
             if (handled) { e.Handled = true; e.SuppressKeyPress = true; }

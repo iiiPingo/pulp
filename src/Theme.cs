@@ -36,6 +36,27 @@ namespace Pulp
         public static Color MenuBack => P.MenuBack;
         public static Color MenuHi => P.MenuHi;
         public static Color MenuSep => P.MenuSep;
+        public static Color CardTop => P.CardTop;
+        public static Color CardBot => P.CardBot;
+        public static Color CardSoftTop => P.CardSoftTop;
+        public static Color CardSoftBot => P.CardSoftBot;
+        public static Color PopupTop => P.PopupTop;
+        public static Color PopupBot => P.PopupBot;
+        public static Color RimTop => P.RimTop;
+        public static Color RimBot => P.RimBot;
+        public static Color SelRimTop => P.SelRimTop;
+        public static Color HoverRimTop => P.HoverRimTop;
+        public static Color HoverRimBot => P.HoverRimBot;
+        public static Color PopupRimTop => P.PopupRimTop;
+        public static Color PopupRimBot => P.PopupRimBot;
+        public static Color FieldTop => P.FieldTop;
+        public static Color FieldBot => P.FieldBot;
+        public static Color FieldRimTop => P.FieldRimTop;
+        public static Color FieldRimBot => P.FieldRimBot;
+        public static Color HoverPill => P.HoverPill;
+        public static Color SelTint => P.SelTint;
+        public static Color CheckerA => P.CheckerA;
+        public static Color CheckerB => P.CheckerB;
         // text and knobs drawn on an accent fill: always dark, the accent is bright
         public static readonly Color Ink = Color.FromArgb(28, 20, 14);
         public static readonly Color KnobOn = Color.FromArgb(30, 30, 30);
@@ -252,7 +273,10 @@ namespace Pulp
     {
         public ThemeMode Mode;
         public Color Bg, Nav, NavHover, Card, CardSoft, CardHi, CardHover, ChipHover, Field, FieldReadOnly, ThumbBg,
-            Border, FocusEdge, Hairline, ScrollThumb, Text, Sub, Dim, Red, DangerText, MenuBack, MenuHi, MenuSep;
+            Border, FocusEdge, Hairline, ScrollThumb, Text, Sub, Dim, Red, DangerText, MenuBack, MenuHi, MenuSep,
+            CardTop, CardBot, CardSoftTop, CardSoftBot, PopupTop, PopupBot,
+            RimTop, RimBot, SelRimTop, HoverRimTop, HoverRimBot, PopupRimTop, PopupRimBot,
+            FieldTop, FieldBot, FieldRimTop, FieldRimBot, HoverPill, SelTint, CheckerA, CheckerB;
 
         static Color H(int rgb) => Color.FromArgb(255, (rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255);
 
@@ -264,6 +288,14 @@ namespace Pulp
             Border = H(0x3A3A3A), FocusEdge = H(0x4A4A4A), Hairline = Color.Empty, ScrollThumb = H(0x3C3C3C),
             Text = H(0xE6E6E6), Sub = H(0xA8A8A8), Dim = H(0xA8A8A8), Red = Color.FromArgb(240, 96, 96), DangerText = Color.FromArgb(255, 140, 140),
             MenuBack = H(0x232323), MenuHi = H(0x343434), MenuSep = H(0x3A3A3A),
+            CardTop = H(0x2D2D2D), CardBot = H(0x242424), CardSoftTop = H(0x242424), CardSoftBot = H(0x1E1E1E),
+            PopupTop = Color.FromArgb(246, 39, 39, 41), PopupBot = Color.FromArgb(246, 28, 28, 30),
+            RimTop = Color.FromArgb(30, 255, 255, 255), RimBot = Color.FromArgb(8, 255, 255, 255),
+            SelRimTop = Color.FromArgb(46, 255, 255, 255), HoverRimTop = Color.FromArgb(18, 255, 255, 255), HoverRimBot = Color.FromArgb(4, 255, 255, 255),
+            PopupRimTop = Color.FromArgb(48, 255, 255, 255), PopupRimBot = Color.FromArgb(14, 255, 255, 255),
+            FieldTop = H(0x222222), FieldBot = H(0x282828), FieldRimTop = Color.FromArgb(16, 255, 255, 255), FieldRimBot = Color.FromArgb(26, 255, 255, 255),
+            HoverPill = Color.FromArgb(22, 255, 255, 255), SelTint = Color.FromArgb(20, 255, 138, 61),
+            CheckerA = H(0x1A1A1A), CheckerB = H(0x242424),
         };
 
         // Discord Onyx style (same as Minibar): pure black canvas, near-black raised surfaces, #1F1F24 hairlines
@@ -275,6 +307,14 @@ namespace Pulp
             Border = H(0x26262C), FocusEdge = H(0x3A3A42), Hairline = H(0x1F1F24), ScrollThumb = H(0x2C2C33),
             Text = H(0xE6E6E6), Sub = H(0xA8A8A8), Dim = H(0xA8A8A8), Red = Color.FromArgb(240, 96, 96), DangerText = Color.FromArgb(255, 140, 140),
             MenuBack = H(0x0D0D10), MenuHi = H(0x1C1C21), MenuSep = H(0x1F1F24),
+            CardTop = H(0x17171B), CardBot = H(0x101013), CardSoftTop = H(0x101013), CardSoftBot = H(0x09090B),
+            PopupTop = Color.FromArgb(248, 20, 20, 24), PopupBot = Color.FromArgb(248, 11, 11, 14),
+            RimTop = Color.FromArgb(36, 255, 255, 255), RimBot = Color.FromArgb(12, 255, 255, 255),
+            SelRimTop = Color.FromArgb(52, 255, 255, 255), HoverRimTop = Color.FromArgb(22, 255, 255, 255), HoverRimBot = Color.FromArgb(8, 255, 255, 255),
+            PopupRimTop = Color.FromArgb(54, 255, 255, 255), PopupRimBot = Color.FromArgb(18, 255, 255, 255),
+            FieldTop = H(0x101013), FieldBot = H(0x151519), FieldRimTop = Color.FromArgb(22, 255, 255, 255), FieldRimBot = Color.FromArgb(32, 255, 255, 255),
+            HoverPill = Color.FromArgb(24, 255, 255, 255), SelTint = Color.FromArgb(24, 255, 138, 61),
+            CheckerA = H(0x0E0E11), CheckerB = H(0x18181D),
         };
 
         // Windows 11 Fluent light (same as Minibar): #F3F3F3 canvas, white raised surfaces, #E0E0E0 hairlines
@@ -286,6 +326,14 @@ namespace Pulp
             Border = H(0xD6D6D6), FocusEdge = H(0xA0A0A0), Hairline = H(0xE0E0E0), ScrollThumb = H(0xC0C0C0),
             Text = H(0x1B1B1B), Sub = H(0x4A4A4A), Dim = H(0x4A4A4A), Red = H(0xC42B1C), DangerText = H(0xC42B1C),
             MenuBack = H(0xFFFFFF), MenuHi = H(0xEDEDED), MenuSep = H(0xE0E0E0),
+            CardTop = H(0xFFFFFF), CardBot = H(0xF8F8F8), CardSoftTop = H(0xFAFAFA), CardSoftBot = H(0xF4F4F4),
+            PopupTop = Color.FromArgb(250, 255, 255, 255), PopupBot = Color.FromArgb(250, 246, 246, 248),
+            RimTop = Color.FromArgb(26, 0, 0, 0), RimBot = Color.FromArgb(34, 0, 0, 0),
+            SelRimTop = Color.FromArgb(44, 0, 0, 0), HoverRimTop = Color.FromArgb(20, 0, 0, 0), HoverRimBot = Color.FromArgb(24, 0, 0, 0),
+            PopupRimTop = Color.FromArgb(34, 0, 0, 0), PopupRimBot = Color.FromArgb(46, 0, 0, 0),
+            FieldTop = H(0xFCFCFC), FieldBot = H(0xFFFFFF), FieldRimTop = Color.FromArgb(36, 0, 0, 0), FieldRimBot = Color.FromArgb(24, 0, 0, 0),
+            HoverPill = Color.FromArgb(16, 0, 0, 0), SelTint = Color.FromArgb(18, 255, 138, 61),
+            CheckerA = H(0xE6E6E6), CheckerB = H(0xF5F5F5),
         };
 
         public static Palette For(ThemeMode m) => m == ThemeMode.Oled ? Oled : m == ThemeMode.Light ? Light : Dark;

@@ -19,6 +19,8 @@ static class UnitTests
         FilterChecks();
         BidiChecks();
         ZoomChecks();
+        TextInputChecks();
+        MotionChecks();
         Console.WriteLine(fails == 0 ? "All tests passed" : fails + " failed");
         return fails == 0 ? 0 : 1;
     }
@@ -85,17 +87,18 @@ static class UnitTests
         try
         {
             var fresh = Settings.Load(file);
-            Check(fresh.FirstRun && !fresh.KeepOnTop, "no settings file: first run, Keep on top off");
+            Check(fresh.FirstRun && !fresh.KeepOnTop && fresh.SmoothUi, "no settings file: first run, Keep on top off, SmoothUi on");
 
-            var a = new Settings { KeepOnTop = true, HideAfterPaste = true, Zoom = 130, Theme = ThemeMode.Oled, MaxItems = 5000, WinX = 10, WinY = 20, WinW = 500, WinH = 700 };
+            var a = new Settings { KeepOnTop = true, SmoothUi = false, HideAfterPaste = true, Zoom = 130, Theme = ThemeMode.Oled, MaxItems = 5000, WinX = 10, WinY = 20, WinW = 500, WinH = 700 };
             a.Save(file);
             var b = Settings.Load(file);
-            Check(b.KeepOnTop && b.HideAfterPaste && b.Zoom == 130 && b.Theme == ThemeMode.Oled && b.MaxItems == 5000
-                && b.WinX == 10 && b.WinY == 20 && b.WinW == 500 && b.WinH == 700, "round trip keeps Keep on top and the rest");
-            Check(File.ReadAllText(file).Contains("keepontop=1"), "saved as keepontop=1");
+            Check(b.KeepOnTop && !b.SmoothUi && b.HideAfterPaste && b.Zoom == 130 && b.Theme == ThemeMode.Oled && b.MaxItems == 5000
+                && b.WinX == 10 && b.WinY == 20 && b.WinW == 500 && b.WinH == 700, "round trip keeps Keep on top, SmoothUi, and the rest");
+            Check(File.ReadAllText(file).Contains("keepontop=1") && File.ReadAllText(file).Contains("smoothui=0"), "saved as keepontop=1 and smoothui=0");
 
-            b.KeepOnTop = false; b.Save(file);
-            Check(!Settings.Load(file).KeepOnTop, "round trip with Keep on top off");
+            b.KeepOnTop = false; b.SmoothUi = true; b.Save(file);
+            var c = Settings.Load(file);
+            Check(!c.KeepOnTop && c.SmoothUi && File.ReadAllText(file).Contains("smoothui=1"), "round trip with Keep on top off and SmoothUi on");
 
             foreach (var bad in new[] { "keepontop=", "keepontop=yes", "keepontop=2", "keepontop=true", "keepontop = on" })
             {
@@ -201,5 +204,107 @@ static class UnitTests
         Check(Zoom.Step(100, 240) == 110 && Zoom.Step(100, -360) == 90, "a big wheel turn is still one step");
         Check(Zoom.Parse("120") == 120 && Zoom.Parse("999") == 150 && Zoom.Parse("10") == 80, "settings value is kept in range");
         Check(Zoom.Parse("") == 100 && Zoom.Parse("abc") == 100, "missing or broken value means 100%");
+    }
+
+    // ------------------------------------------------------------ Ctrl+Backspace / Ctrl+Delete word math
+    static void TextInputChecks()
+    {
+        // Basic spaces & words
+        var r = TextInputs.DeletePrevWord("hello world", 11, 0);
+        Check(r.Text == "hello " && r.Caret == 6, "DeletePrevWord: deletes last word");
+        r = TextInputs.DeletePrevWord("hello   ", 8, 0);
+        Check(r.Text == "" && r.Caret == 0, "DeletePrevWord: skips trailing spaces and deletes word");
+        r = TextInputs.DeletePrevWord("hello world", 8, 0);
+        Check(r.Text == "hello rld" && r.Caret == 6, "DeletePrevWord: mid-word deletes to start of word");
+        r = TextInputs.DeletePrevWord("hello world", 2, 5);
+        Check(r.Text == "heorld" && r.Caret == 2, "DeletePrevWord: active selection deletes selection only");
+        r = TextInputs.DeletePrevWord("hello", 0, 0);
+        Check(r.Text == "hello" && r.Caret == 0, "DeletePrevWord: start of string is a no-op");
+
+        // Punctuation & URLs
+        r = TextInputs.DeletePrevWord("https://example.com/foo/bar?a=1", 31, 0);
+        Check(r.Text == "https://example.com/foo/bar?a=" && r.Caret == 30, "DeletePrevWord: URL trailing value");
+        r = TextInputs.DeletePrevWord("https://example.com/foo/", 24, 0);
+        Check(r.Text == "https://example.com/foo" && r.Caret == 23, "DeletePrevWord: URL trailing slash punctuation");
+        r = TextInputs.DeletePrevWord("foo---bar", 6, 0);
+        Check(r.Text == "foobar" && r.Caret == 3, "DeletePrevWord: punctuation run");
+
+        // Arabic & mixed text
+        r = TextInputs.DeletePrevWord("اجتماع Zoom اليوم", 17, 0);
+        Check(r.Text == "اجتماع Zoom " && r.Caret == 12, "DeletePrevWord: Arabic word at end");
+        r = TextInputs.DeletePrevWord("اجتماع Zoom ", 12, 0);
+        Check(r.Text == "اجتماع " && r.Caret == 7, "DeletePrevWord: English word after Arabic");
+
+        // DeleteNextWord
+        r = TextInputs.DeleteNextWord("hello world", 0, 0);
+        Check(r.Text == "world" && r.Caret == 0, "DeleteNextWord: deletes word and trailing space");
+        r = TextInputs.DeleteNextWord("hello   world", 5, 0);
+        Check(r.Text == "helloworld" && r.Caret == 5, "DeleteNextWord: deletes contiguous spaces");
+        r = TextInputs.DeleteNextWord("hello world", 2, 0);
+        Check(r.Text == "heworld" && r.Caret == 2, "DeleteNextWord: mid-word deletes rest of word + space");
+        r = TextInputs.DeleteNextWord("hello world", 2, 4);
+        Check(r.Text == "heworld" && r.Caret == 2, "DeleteNextWord: active selection deletes selection only");
+        r = TextInputs.DeleteNextWord("https://example.com", 5, 0);
+        Check(r.Text == "httpsexample.com" && r.Caret == 5, "DeleteNextWord: URL punctuation run");
+        r = TextInputs.DeleteNextWord("hello", 5, 0);
+        Check(r.Text == "hello" && r.Caret == 5, "DeleteNextWord: end of string is a no-op");
+        r = TextInputs.DeleteNextWord("مرحبا بالعالم", 0, 0);
+        Check(r.Text == "بالعالم" && r.Caret == 0, "DeleteNextWord: Arabic word + space");
+    }
+
+    // ------------------------------------------------------------ Motion engine (120fps spring + quintic + SmoothUi)
+    static void MotionChecks()
+    {
+        Motion.Headless = true;
+        Motion.SystemAnimationsOverride = true;
+        Motion.SmoothUiEnabled = true;
+        Motion.ClearForTest();
+
+        // 1. SpringFloat convergence & mid-flight retargeting
+        var sp = new SpringFloat(0f, 24f) { Target = 100f };
+        for (int i = 0; i < 6; i++) sp.Step(1f / 120f);
+        float midVal = sp.Value, midVel = sp.Velocity;
+        Check(midVal > 0f && midVal < 100f && midVel > 0f, "SpringFloat moves smoothly toward target");
+        sp.Target = 50f; // retarget mid-flight
+        Check(Math.Abs(sp.Velocity - midVel) < 0.001f, "SpringFloat retargeting preserves velocity");
+        for (int i = 0; i < 240; i++) sp.Step(1f / 120f);
+        Check(sp.IsSettled() && Math.Abs(sp.Value - 50f) < 0.01f, "SpringFloat converges to retargeted value");
+
+        // 2. Motion.To non-reset when called repeatedly with the same target (safe inside OnPaint)
+        var owner = new object();
+        Motion.Snap(owner, "x", 0f);
+        Motion.To(owner, "x", 100f, 200.0);
+        Check(Motion.ActiveCount == 1 && Motion.TimerPeriodActive, "Motion.To activates track and acquires timeBeginPeriod(1)");
+        Motion.StepForTest(50.0);
+        float at50 = Motion.Get(owner, "x");
+        Check(at50 > 50f && at50 < 100f, "Quintic ease-out progresses rapidly at 50ms");
+        // Calling To with the same target must NOT reset progress
+        Motion.To(owner, "x", 100f, 200.0);
+        Motion.StepForTest(50.0);
+        float at100 = Motion.Get(owner, "x");
+        Check(at100 > at50 && at100 < 100f, "Motion.To with same target does not reset running tween");
+
+        // 3. Completion stops timer and releases timeEndPeriod(1)
+        Motion.StepForTest(150.0);
+        Check(Math.Abs(Motion.Get(owner, "x") - 100f) < 0.001f, "Motion.To settles cleanly at target");
+        Check(Motion.ActiveCount == 0 && !Motion.TimerPeriodActive, "Timer period released cleanly at rest");
+
+        // 4. Toggling SmoothUi off flushes active animations and releases timer period
+        Motion.SpringTo(owner, "y", 200f, 22f, initial: 0f);
+        Check(Motion.ActiveCount == 1 && Motion.TimerPeriodActive, "SpringTo activates track and timer period");
+        Motion.SmoothUiEnabled = false;
+        Check(Math.Abs(Motion.Get(owner, "y") - 200f) < 0.001f, "SmoothUi=false immediately snaps active tracks to target");
+        Check(Motion.ActiveCount == 0 && !Motion.TimerPeriodActive, "SmoothUi=false stops timer and releases timer period");
+
+        // 5. SPI_GETCLIENTAREAANIMATION = false causes instant snap even when SmoothUi is true
+        Motion.SmoothUiEnabled = true;
+        Motion.SystemAnimationsOverride = false;
+        Motion.Snap(owner, "z", 0f);
+        float z = Motion.To(owner, "z", 80f, 200.0);
+        Check(Math.Abs(z - 80f) < 0.001f && Motion.ActiveCount == 0 && !Motion.TimerPeriodActive, "SPI_GETCLIENTAREAANIMATION=false snaps instantly");
+
+        Motion.SystemAnimationsOverride = null;
+        Motion.ClearForTest();
+        Motion.Headless = false;
     }
 }

@@ -52,6 +52,7 @@ namespace Pulp
                 ScrollBars = multiline ? ScrollBars.Both : ScrollBars.None,
             };
             if (multiline) Ux.DarkScrollbars(Box);
+            TextInputs.Attach(Box);
             Box.GotFocus += (o, e) => Invalidate();
             Box.LostFocus += (o, e) => Invalidate();
             Controls.Add(Box);
@@ -232,7 +233,7 @@ namespace Pulp
 
         // controls
         DarkBox hotkeyBox, maxItems, imageCap, keepFmt, rules, tryLink, ignored;
-        Toggle tPaste, tHide, tStart, tPaused, tImages, tClean;
+        Toggle tPaste, tHide, tStart, tPaused, tSmoothUi, tImages, tClean;
         Label imageUsage, tryResult, rulesErrors;
         FlatBtn rulesMine, rulesBuiltIn;
         ComboBox runningApps;
@@ -325,7 +326,7 @@ namespace Pulp
         {
             if (Math.Abs(d - s) < 0.001f) { if (suggested.HasValue) Location = suggested.Value.Location; return; }
             // what's on screen now
-            var on = new[] { tPaste.On, tHide.On, tStart.On, tPaused.On, tImages.On, tClean.On };
+            var on = new[] { tPaste.On, tHide.On, tStart.On, tPaused.On, tSmoothUi.On, tImages.On, tClean.On };
             var texts = new[] { maxItems.Box.Text, imageCap.Box.Text, keepFmt.Box.Text, tryLink.Box.Text, ignored.Box.Text };
             object running = runningApps.SelectedItem;
             bool builtIn = showingBuiltIn;
@@ -341,7 +342,7 @@ namespace Pulp
             pagePanels.Clear();
             s = d;
             Build(pages[pg]);
-            tPaste.On = on[0]; tHide.On = on[1]; tStart.On = on[2]; tPaused.On = on[3]; tImages.On = on[4]; tClean.On = on[5];
+            tPaste.On = on[0]; tHide.On = on[1]; tStart.On = on[2]; tPaused.On = on[3]; tSmoothUi.On = on[4]; tImages.On = on[5]; tClean.On = on[6];
             maxItems.Box.Text = texts[0]; imageCap.Box.Text = texts[1]; keepFmt.Box.Text = texts[2]; tryLink.Box.Text = texts[3]; ignored.Box.Text = texts[4];
             if (running != null && runningApps.Items.Contains(running)) runningApps.SelectedItem = running;
             ShowRules(builtIn);
@@ -445,9 +446,9 @@ namespace Pulp
         void BuildGeneral()
         {
             var p = NewPage("General", null);
-            int y = S(52);
+            int y = S(44);
             Lbl(p, "Shortcut that opens Pulp", y);
-            hotkeyBox = Box(p, 0, y + S(26), S(220), S(34));
+            hotkeyBox = Box(p, 0, y + S(24), S(220), S(32));
             var hb = hotkeyBox.Box;
             hb.ReadOnly = true;
             hb.TabStop = false;          // capture starts only when clicked, never on its own
@@ -455,7 +456,7 @@ namespace Pulp
             hb.BackColor = Theme.Field;
             hb.Cursor = Cursors.Hand;
             hb.Text = pendingHotkey.ToString();
-            var hint = Lbl(p, "Click the box, then press the new shortcut (use Ctrl, Alt or Win with a key).", y + S(30), Theme.Dim, fSmall, x: S(236), w: p.Width - S(236), h: S(34));
+            var hint = Lbl(p, "Click the box, then press the new shortcut (use Ctrl, Alt or Win with a key).", y + S(26), Theme.Dim, fSmall, x: S(236), w: p.Width - S(236), h: S(34));
             hb.GotFocus += (o, e) => { if (!hotkeySuspended) { app.SuspendHotkey(); hotkeySuspended = true; } hint.Text = "Press the shortcut now… (Esc to cancel)"; hint.ForeColor = Theme.AccentText; };
             hb.LostFocus += (o, e) => { if (hotkeySuspended) { app.ResumeHotkey(); hotkeySuspended = false; } hint.Text = "Click the box, then press the new shortcut (use Ctrl, Alt or Win with a key)."; hint.ForeColor = Theme.Dim; };
             hb.PreviewKeyDown += (o, e) => e.IsInputKey = true;
@@ -471,25 +472,28 @@ namespace Pulp
                 hint.Text = "Got it. Press Save to use " + pendingHotkey + ".";
                 hint.ForeColor = Theme.Sub;
             };
-            y += S(84);
+            y += S(70);
             tPaste = AddToggle(p, "Paste automatically when I press Enter", y, app.S.PasteOnEnter);
-            Lbl(p, "Off: Enter only copies, and you paste with Ctrl+V yourself.", y + S(26), Theme.Dim, fSmall, x: S(52), h: S(18));
-            y += S(18);
-            y += S(36);
-            tHide = AddToggle(p, "Hide Pulp after pasting", y, app.S.HideAfterPaste);
-            y += S(36);
-            tStart = AddToggle(p, "Start Pulp with Windows", y, Settings.StartWithWindows);
-            y += S(36);
-            tPaused = AddToggle(p, "Pause recording", y, app.S.Paused);
+            Lbl(p, "Off: Enter only copies, and you paste with Ctrl+V yourself.", y + S(25), Theme.Dim, fSmall, x: S(52), h: S(18));
             y += S(48);
+            tHide = AddToggle(p, "Hide Pulp after pasting", y, app.S.HideAfterPaste);
+            y += S(32);
+            tStart = AddToggle(p, "Start Pulp with Windows", y, Settings.StartWithWindows);
+            y += S(32);
+            tPaused = AddToggle(p, "Pause recording", y, app.S.Paused);
+            y += S(32);
+            tSmoothUi = AddToggle(p, "Smooth UI", y, app.S.SmoothUi);
+            tSmoothUi.Changed += () => app.SetSmoothUi(tSmoothUi.On);
+            Lbl(p, "Smooth animations and scrolling. Turn off for lower CPU use.", y + S(25), Theme.Dim, fSmall, x: S(52), h: S(18));
+            y += S(50);
             Lbl(p, "Theme", y + S(8));
             themePick = new Segmented(s, "Dark", "OLED", "Light") { Location = new Point(S(80), y), Index = (int)Theme.Mode };
             themePick.Picked += i => app.ApplyTheme((ThemeMode)i);
             p.Controls.Add(themePick);
-            y += S(60);
+            y += S(48);
             Lbl(p, "Windows' own clipboard history (Win+V)", y, Theme.Text);
-            Lbl(p, "Pulp leaves Win+V alone. If you only want Pulp, turn off \"Clipboard history\" in Windows Settings > System > Clipboard.", y + S(24), Theme.Sub, fSmall, h: S(36));
-            Btn(p, "Open Windows clipboard settings", 0, y + S(64), S(250), () => { try { Process.Start(new ProcessStartInfo("ms-settings:clipboard") { UseShellExecute = true }); } catch { } });
+            Lbl(p, "Pulp leaves Win+V alone. If you only want Pulp, turn off \"Clipboard history\" in Windows Settings > System > Clipboard.", y + S(22), Theme.Sub, fSmall, h: S(34));
+            Btn(p, "Open Windows clipboard settings", 0, y + S(58), S(250), () => { try { Process.Start(new ProcessStartInfo("ms-settings:clipboard") { UseShellExecute = true }); } catch { } });
         }
 
         void BuildHistory()
@@ -709,6 +713,7 @@ namespace Pulp
             var st = app.S;
             st.PasteOnEnter = tPaste.On;
             st.HideAfterPaste = tHide.On;
+            st.SmoothUi = tSmoothUi.On;
             Settings.StartWithWindows = tStart.On;
             st.MaxItems = mi;
             st.ImageCapMB = cap;

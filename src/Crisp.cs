@@ -54,10 +54,21 @@ namespace Pulp
     {
         IntPtr hf;
         public int HorizontalMargin;
+        const int WM_CHAR = 0x0102;
         public void ApplyMargins()
         {
             if (IsHandleCreated && HorizontalMargin > 0)
                 Native.SendMessage(Handle, 0x00D3 /* EM_SETMARGINS */, (IntPtr)3, (IntPtr)((HorizontalMargin << 16) | (HorizontalMargin & 0xFFFF)));
+        }
+        protected override void WndProc(ref Message m)
+        {
+            // Swallow ASCII 0x7F (DEL box from Ctrl+Backspace) and 0x01 (Ctrl+A beep)
+            if (m.Msg == WM_CHAR)
+            {
+                int ch = m.WParam.ToInt32();
+                if (ch == 0x7F || ch == 0x01) return;
+            }
+            base.WndProc(ref m);
         }
         protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); Crisp.ApplyFont(this, ref hf); ApplyMargins(); }
         protected override void OnFontChanged(EventArgs e) { base.OnFontChanged(e); Crisp.ApplyFont(this, ref hf); ApplyMargins(); }
