@@ -23,6 +23,8 @@ static class UnitTests
         MotionChecks();
         ImagePreviewChecks();
         MenuAndPillChecks();
+        AccentAndHsvChecks();
+        DataDirChecks();
         Console.WriteLine(fails == 0 ? "All tests passed" : fails + " failed");
         return fails == 0 ? 0 : 1;
     }
@@ -360,5 +362,124 @@ static class UnitTests
 
         var lerped = FilterLayout.LerpPill(new RectangleF(16, 70, 48, 30), new Rectangle(120, 70, 68, 30), 0.5f);
         Check(Math.Abs(lerped.X - 68f) < 0.01f && Math.Abs(lerped.Width - 58f) < 0.01f && Math.Abs(lerped.Height - 30f) < 0.01f, "FilterLayout.LerpPill interpolates position and width");
+    }
+
+    // ------------------------------------------------------------ Accent colour picker, HSV <-> RGB, accent= round-trip
+    static void AccentAndHsvChecks()
+    {
+        // Primary & neutral HSV -> RGB
+        var red = ColorPickerForm.HsvToRgb(0, 1, 1);
+        Check(red.R == 255 && red.G == 0 && red.B == 0, "HsvToRgb(0, 1, 1) -> pure red");
+        var green = ColorPickerForm.HsvToRgb(120, 1, 1);
+        Check(green.R == 0 && green.G == 255 && green.B == 0, "HsvToRgb(120, 1, 1) -> pure green");
+        var blue = ColorPickerForm.HsvToRgb(240, 1, 1);
+        Check(blue.R == 0 && blue.G == 0 && blue.B == 255, "HsvToRgb(240, 1, 1) -> pure blue");
+        var white = ColorPickerForm.HsvToRgb(0, 0, 1);
+        Check(white.R == 255 && white.G == 255 && white.B == 255, "HsvToRgb(0, 0, 1) -> white");
+        var black = ColorPickerForm.HsvToRgb(180, 1, 0);
+        Check(black.R == 0 && black.G == 0 && black.B == 0, "HsvToRgb(180, 1, 0) -> black");
+
+        // Round-trip RGB -> HSV -> RGB for every preset accent
+        foreach (var preset in Theme.Presets)
+        {
+            ColorPickerForm.RgbToHsv(preset, out double h, out double s, out double v);
+            var back = ColorPickerForm.HsvToRgb(h, s, v);
+            Check(Math.Abs(back.R - preset.R) <= 1 && Math.Abs(back.G - preset.G) <= 1 && Math.Abs(back.B - preset.B) <= 1,
+                "HSV round-trip for preset " + Theme.Hex(preset));
+        }
+
+        // Hex parsing + ContrastInk
+        Check(Theme.TryHex("#4CA8FF", out var parsed) && parsed.R == 76 && parsed.G == 168 && parsed.B == 255, "Theme.TryHex parses #4CA8FF");
+        Check(Theme.TryHex("b07cff", out var parsed2) && Theme.Hex(parsed2) == "#B07CFF", "Theme.TryHex parses bare lowercase hex");
+        Check(!Theme.TryHex("not-a-hex", out _), "Theme.TryHex rejects invalid string");
+        Check(Theme.ContrastInk(Color.White).R < 50, "ContrastInk on white is dark");
+        Check(Theme.ContrastInk(Color.FromArgb(20, 20, 60)).R > 200, "ContrastInk on deep navy is light");
+
+        // Dynamic SetAccent + restore default
+        var origAccent = Theme.Accent;
+        try
+        {
+            Theme.SetAccent(Color.FromArgb(76, 168, 255));
+            Check(Theme.Accent.ToArgb() == Color.FromArgb(76, 168, 255).ToArgb(), "Theme.SetAccent updates Theme.Accent");
+            Check(Theme.SelTint.R == 76 && Theme.SelTint.G == 168 && Theme.SelTint.B == 255, "Theme.SelTint follows dynamic Accent");
+        }
+        finally { Theme.SetAccent(origAccent); }
+
+        // settings.ini accent= round-trip (temp file)
+        string tmp = Path.Combine(Path.GetTempPath(), "pulp-accent-test-" + Guid.NewGuid().ToString("N") + ".ini");
+        try
+        {
+            var s = new Settings { Accent = "#4CA8FF" };
+            s.Save(tmp);
+            var loaded = Settings.Load(tmp);
+            Check(loaded.Accent == "#4CA8FF", "Settings accent= round-trips through settings.ini");
+        }
+        finally { try { File.Delete(tmp); } catch { } }
+    }
+
+    // ------------------------------------------------------------ Data directory validation, settings round-trip & migration
+    static void DataDirChecks()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "pulp-datadir-test-" + Guid.NewGuid().ToString("N"));
+        string cur = Path.Combine(root, "current");
+        string nested = Path.Combine(cur, "sub");
+        string dest = Path.Combine(root, "moved");
+        string failDest = Path.Combine(root, "fail-dest");
+        string ini = Path.Combine(root, "settings.ini");
+
+        try
+        {
+            Directory.CreateDirectory(cur);
+
+            // Validation rules
+            Check(DataDir.ValidateTarget(cur, "") != null, "DataDir.ValidateTarget rejects empty path");
+            Check(DataDir.ValidateTarget(cur, cur) != null, "DataDir.ValidateTarget blocks same folder");
+            Check(DataDir.ValidateTarget(cur, cur + Path.DirectorySeparatorChar) != null, "DataDir.ValidateTarget blocks same folder with trailing slash");
+            Check(DataDir.ValidateTarget(cur, nested) != null, "DataDir.ValidateTarget blocks nested subfolder");
+            Check(DataDir.ValidateTarget(cur, dest) == null, "DataDir.ValidateTarget allows external sibling folder");
+
+            // datadir= settings round-trip
+            var st = new Settings { DataDir = dest };
+            st.Save(ini);
+            var reloaded = Settings.Load(ini);
+            Check(reloaded.DataDir == dest && reloaded.EffectiveDataDir == dest, "Settings datadir= round-trips cleanly");
+
+            // Create fake data in cur (history.db, images/, thumbs/)
+            Directory.CreateDirectory(Path.Combine(cur, "images"));
+            Directory.CreateDirectory(Path.Combine(cur, "thumbs"));
+            File.WriteAllText(Path.Combine(cur, "history.db"), "fake-sqlite-bytes-12345");
+            File.WriteAllText(Path.Combine(cur, "images", "abc.png"), "fake-image-payload");
+            File.WriteAllText(Path.Combine(cur, "thumbs", "abc.png"), "fake-thumb");
+
+            // Rollback on copy failure keeps source untouched and removes partial destination files
+            bool threw = false;
+            int count = 0;
+            try
+            {
+                DataDir.Migrate(cur, failDest, (src, dst) =>
+                {
+                    if (++count == 2) throw new IOException("simulated disk full");
+                    File.Copy(src, dst, true);
+                });
+            }
+            catch (IOException) { threw = true; }
+            Check(threw, "DataDir.Migrate propagates IO failure");
+            Check(File.Exists(Path.Combine(cur, "history.db")) && File.Exists(Path.Combine(cur, "images", "abc.png")),
+                "DataDir.Migrate rollback preserves all source files");
+            Check(!File.Exists(Path.Combine(failDest, "history.db")), "DataDir.Migrate rollback cleans partial destination files");
+
+            // Clean migration moves all files and removes old copies
+            DataDir.Migrate(cur, dest);
+            Check(File.Exists(Path.Combine(dest, "history.db")) && File.ReadAllText(Path.Combine(dest, "history.db")) == "fake-sqlite-bytes-12345",
+                "DataDir.Migrate moves history.db with exact contents");
+            Check(File.Exists(Path.Combine(dest, "images", "abc.png")) && File.Exists(Path.Combine(dest, "thumbs", "abc.png")),
+                "DataDir.Migrate moves images/ and thumbs/");
+            Check(!File.Exists(Path.Combine(cur, "history.db")) && !File.Exists(Path.Combine(cur, "images", "abc.png")),
+                "DataDir.Migrate removes old files from previous folder after verification");
+        }
+        finally
+        {
+            try { if (Directory.Exists(root)) Directory.Delete(root, true); } catch { }
+        }
     }
 }

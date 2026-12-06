@@ -78,19 +78,44 @@ namespace Pulp
     class CrispCombo : ComboBox
     {
         IntPtr hf;
+        public CrispCombo()
+        {
+            DrawMode = DrawMode.OwnerDrawFixed;
+        }
         protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); Crisp.ApplyFont(this, ref hf); }
-        protected override void OnFontChanged(EventArgs e) { base.OnFontChanged(e); Crisp.ApplyFont(this, ref hf); }
+        protected override void OnFontChanged(EventArgs e)
+        {
+            base.OnFontChanged(e);
+            Crisp.ApplyFont(this, ref hf);
+            ItemHeight = Math.Max(20, (int)Math.Ceiling(Font.GetHeight()) + 6);
+        }
+        protected override void OnDrawItem(DrawItemEventArgs e)
+        {
+            var g = e.Graphics;
+            Theme.Crisp(g);
+            bool sel = (e.State & DrawItemState.Selected) != 0;
+            bool editBox = (e.State & DrawItemState.ComboBoxEdit) != 0;
+            Color bg = editBox ? Theme.Field : sel ? Theme.MenuHi : Theme.MenuBack;
+            using (var b = new SolidBrush(bg)) g.FillRectangle(b, e.Bounds);
+            if (e.Index >= 0 && e.Index < Items.Count)
+            {
+                string txt = GetItemText(Items[e.Index]);
+                var tr = new Rectangle(e.Bounds.X + 8, e.Bounds.Y, Math.Max(0, e.Bounds.Width - 12), e.Bounds.Height);
+                TextRenderer.DrawText(g, txt, Font, tr, Theme.Text,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
+            }
+        }
         protected override void OnHandleDestroyed(EventArgs e) { base.OnHandleDestroyed(e); Crisp.Free(ref hf); }
     }
 
-    // a Label that draws its own text in grayscale
+    // a Label that draws its own text in grayscale with bundled Inter
     class CrispLabel : Label
     {
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics;
             Theme.Crisp(g);
-            var f = TextFormatFlags.TextBoxControl | TextFormatFlags.NoPrefix | (AutoSize ? TextFormatFlags.SingleLine : TextFormatFlags.WordBreak);
+            var f = TextFormatFlags.TextBoxControl | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding | (AutoSize ? TextFormatFlags.SingleLine : TextFormatFlags.WordBreak);
             switch (TextAlign)
             {
                 case ContentAlignment.MiddleLeft: case ContentAlignment.MiddleCenter: case ContentAlignment.MiddleRight:

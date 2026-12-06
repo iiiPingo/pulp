@@ -54,20 +54,87 @@ namespace Pulp
         public static Color FieldRimTop => P.FieldRimTop;
         public static Color FieldRimBot => P.FieldRimBot;
         public static Color HoverPill => P.HoverPill;
-        public static Color SelTint => P.SelTint;
+        public static Color SelTint => Color.FromArgb(IsLight ? 18 : Mode == ThemeMode.Oled ? 24 : 20, Accent);
         public static Color CheckerA => P.CheckerA;
         public static Color CheckerB => P.CheckerB;
-        // text and knobs drawn on an accent fill: always dark, the accent is bright
-        public static readonly Color Ink = Color.FromArgb(28, 20, 14);
-        public static readonly Color KnobOn = Color.FromArgb(30, 30, 30);
+        // text and knobs drawn on an accent fill: dynamically chosen for maximum WCAG contrast
+        public static Color Ink { get; private set; } = ContrastInk(DefaultAccent);
+        public static Color KnobOn => Ink;
 
-        // brand: option A "Slice" (tangerine). Swap these four to rebrand.
-        public static readonly Color Accent = Color.FromArgb(255, 138, 61);     // #FF8A3D
-        public static readonly Color AccentHover = Color.FromArgb(255, 160, 96);
-        public static readonly Color LogoA = Color.FromArgb(224, 72, 11);       // #E0480B
-        public static readonly Color LogoB = Color.FromArgb(255, 174, 69);      // #FFAE45
-        // accent used as text or a thin glyph: darker on Light so it stays readable on a pale background
-        public static Color AccentText => IsLight ? Mix(Accent, Color.Black, 0.45f) : Accent;
+        // brand: option A "Slice" (tangerine) is the default accent; users can pick any preset or custom colour.
+        public static readonly Color DefaultAccent = Color.FromArgb(255, 138, 61);   // #FF8A3D
+        public static Color Accent { get; private set; } = DefaultAccent;
+        public static Color AccentHover { get; private set; } = Mix(DefaultAccent, Color.White, 0.22f);
+        public static Color AccentSoft { get; private set; } = Color.FromArgb(40, DefaultAccent);
+        public static readonly Color LogoA = Color.FromArgb(224, 72, 11);            // #E0480B
+        public static readonly Color LogoB = Color.FromArgb(255, 174, 69);           // #FFAE45
+
+        public static readonly Color[] Presets =
+        {
+            DefaultAccent,                      // tangerine (Pulp default)
+            Color.FromArgb(217, 154, 98),       // cocoa
+            Color.FromArgb(76, 168, 255),       // blue
+            Color.FromArgb(61, 219, 176),       // mint
+            Color.FromArgb(95, 208, 104),       // green
+            Color.FromArgb(242, 193, 78),       // honey
+            Color.FromArgb(208, 100, 74),       // terracotta
+            Color.FromArgb(242, 95, 92),        // cherry
+            Color.FromArgb(255, 92, 158),       // pink
+            Color.FromArgb(176, 124, 255),      // ube
+            Color.FromArgb(200, 200, 200),      // silver
+        };
+
+        // accent used as text or a thin glyph: adapted so it stays readable on Light and Dark/OLED surfaces
+        public static Color AccentText
+        {
+            get
+            {
+                double lum = RelativeLuminance(Accent);
+                if (IsLight) return lum > 0.25 ? Mix(Accent, Color.Black, 0.45f) : Mix(Accent, Color.Black, 0.22f);
+                return lum < 0.08 ? Mix(Accent, Color.White, 0.35f) : Accent;
+            }
+        }
+
+        public static double RelativeLuminance(Color c)
+        {
+            double Lin(int ch)
+            {
+                double v = ch / 255.0;
+                return v <= 0.03928 ? v / 12.92 : Math.Pow((v + 0.055) / 1.055, 2.4);
+            }
+            return 0.2126 * Lin(c.R) + 0.7152 * Lin(c.G) + 0.0722 * Lin(c.B);
+        }
+
+        // Picks dark or light ink with the highest WCAG contrast ratio on top of bg
+        public static Color ContrastInk(Color bg) =>
+            RelativeLuminance(bg) > 0.179 ? Color.FromArgb(22, 22, 22) : Color.FromArgb(245, 245, 245);
+
+        public static void SetAccent(Color c)
+        {
+            c = Color.FromArgb(255, c.R, c.G, c.B);
+            Accent = c;
+            AccentHover = Mix(c, Color.White, 0.22f);
+            AccentSoft = Color.FromArgb(40, c);
+            Ink = ContrastInk(c);
+        }
+
+        public static string Hex(Color c) => "#" + c.R.ToString("X2") + c.G.ToString("X2") + c.B.ToString("X2");
+
+        public static bool TryHex(string s, out Color c)
+        {
+            c = DefaultAccent;
+            s = (s ?? "").Trim().TrimStart('#');
+            if (s.Length != 6 || !int.TryParse(s, System.Globalization.NumberStyles.HexNumber, null, out int v)) return false;
+            c = Color.FromArgb(255, (v >> 16) & 255, (v >> 8) & 255, v & 255);
+            return true;
+        }
+
+        public static void Disc(Graphics g, PointF center, float radius, Color c)
+        {
+            if (radius <= 0.2f) return;
+            using (var b = new SolidBrush(c))
+                g.FillEllipse(b, center.X - radius, center.Y - radius, radius * 2f, radius * 2f);
+        }
 
         public static Color Mix(Color a, Color b, float t) =>
             Color.FromArgb((int)(a.R + (b.R - a.R) * t), (int)(a.G + (b.G - a.G) * t), (int)(a.B + (b.B - a.B) * t));
@@ -92,6 +159,8 @@ namespace Pulp
             if (c.IsEmpty || c.A < 255) return c;
             int v = c.ToArgb();
             if (v == from.Bg.ToArgb()) return Bg;
+            if (v == from.Card.ToArgb()) return Card;
+            if (v == from.CardSoft.ToArgb()) return CardSoft;
             if (v == from.Text.ToArgb()) return Text;
             if (v == from.Sub.ToArgb()) return Sub;
             if (v == from.Dim.ToArgb()) return Dim;

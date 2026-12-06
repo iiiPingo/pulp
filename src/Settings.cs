@@ -29,8 +29,12 @@ namespace Pulp
         public int KeepFormatting = 1000;      // newest items that keep HTML/RTF formatting
         public List<string> IgnoreApps = new List<string> { "KeePass.exe", "KeePassXC.exe", "1Password.exe", "Bitwarden.exe", "Dashlane.exe", "NordPass.exe", "Proton Pass.exe" };
         public string SaveFolder = "";
+        public string DataDir = "";             // custom data folder for history.db, images/, thumbs/ (empty = %APPDATA%\Pulp)
+        public string Accent = "";              // accent=#RRGGBB (empty = default tangerine)
         public ThemeMode Theme = ThemeMode.Dark;   // theme=dark|oled|light (anything else = dark)
         public bool FirstRun;
+
+        public string EffectiveDataDir => string.IsNullOrWhiteSpace(DataDir) ? Dir : DataDir;
 
         public static Settings Load() => Load(FilePath);
 
@@ -68,6 +72,8 @@ namespace Pulp
                         case "keepformatting": if (int.TryParse(v, out int f) && f >= 0) s.KeepFormatting = f; break;
                         case "ignoreapps": s.IgnoreApps = v.Split(new[] { ';', ',' }, StringSplitOptions.RemoveEmptyEntries).Select(x => x.Trim()).Where(x => x.Length > 0).ToList(); break;
                         case "savefolder": s.SaveFolder = v; break;
+                        case "datadir": s.DataDir = v; break;
+                        case "accent": s.Accent = v; break;
                         case "theme": s.Theme = Pulp.Theme.ParseMode(v); break;
                     }
                 }
@@ -96,6 +102,8 @@ namespace Pulp
                     "smoothui=" + B(SmoothUi),
                     "sidebarcollapsed=" + B(SidebarCollapsed),
                     "theme=" + Pulp.Theme.ModeName(Theme),
+                    "accent=" + Accent,
+                    "datadir=" + DataDir,
                     "zoom=" + Zoom,
                     "window=" + WinX + "," + WinY + "," + WinW + "," + WinH,
                     "maxitems=" + MaxItems,

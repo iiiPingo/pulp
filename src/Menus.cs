@@ -69,13 +69,21 @@ namespace Pulp
         protected override void OnHandleCreated(EventArgs e)
         {
             base.OnHandleCreated(e);
+            ApplyDwmChrome();
+        }
+
+        public void ApplyDwmChrome()
+        {
+            if (!IsHandleCreated) return;
             try
             {
                 int pref = DWMWCP_ROUND;
                 Native.DwmSetWindowAttribute(Handle, DWMWA_WINDOW_CORNER_PREFERENCE, ref pref, 4);
                 int dark = Theme.IsLight ? 0 : 1;
                 Native.DwmSetWindowAttribute(Handle, 20, ref dark, 4);
-                int border = Theme.ColorRef(Theme.IsLight ? Theme.Border : Theme.PopupRimTop);
+                // Solid low-contrast smoked-glass edge (never pass an ARGB white with alpha: ColorRef drops alpha!)
+                Color edge = Theme.IsLight ? Theme.Border : Theme.Hairline != Color.Empty ? Theme.Hairline : Theme.Border;
+                int border = Theme.ColorRef(edge);
                 Native.DwmSetWindowAttribute(Handle, 34, ref border, 4);
             }
             catch { }
@@ -84,6 +92,9 @@ namespace Pulp
         protected override void OnOpened(EventArgs e)
         {
             base.OnOpened(e);
+            BackColor = Theme.MenuBack;
+            ForeColor = Theme.Text;
+            ApplyDwmChrome();
             hasHoverTarget = false;
             hoverAlpha = 0f;
             Motion.Snap(this, "hoverA", 0f);
@@ -189,7 +200,7 @@ namespace Pulp
             float rad = 10f * sc;
             var r = new RectangleF(0, 0, e.AffectedBounds.Width, e.AffectedBounds.Height);
             using (var bg = new SolidBrush(Theme.MenuBack)) g.FillRectangle(bg, e.AffectedBounds);
-            Surface.FillPopup(g, r, rad, sc);
+            Surface.FillSheen(g, r, rad, Theme.PopupTop, Theme.PopupBot);
 
             if (owner != null && owner.HasHoverPill)
             {
@@ -210,7 +221,9 @@ namespace Pulp
             Theme.Crisp(g);
             float sc = Scale(e.ToolStrip);
             var r = new RectangleF(0, 0, e.AffectedBounds.Width, e.AffectedBounds.Height);
-            Surface.DrawSpecularRim(g, r, 10f * sc, sc, Theme.PopupRimTop, Theme.PopupRimBot);
+            Color topRim = Theme.IsLight ? Color.FromArgb(26, 0, 0, 0) : Color.FromArgb(26, 255, 255, 255);
+            Color botRim = Theme.IsLight ? Color.FromArgb(34, 0, 0, 0) : Color.FromArgb(10, 255, 255, 255);
+            Surface.DrawSpecularRim(g, r, 10f * sc, sc, topRim, botRim);
         }
 
         protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e)
@@ -225,17 +238,23 @@ namespace Pulp
             float sc = Scale(e.ToolStrip);
             int pad = (int)Math.Round(12 * sc);
             int y = e.Item.Height / 2;
-            var c = Color.FromArgb(Theme.IsLight ? 28 : 34, Theme.IsLight ? 0 : 255, Theme.IsLight ? 0 : 255, Theme.IsLight ? 0 : 255);
+            var c = Color.FromArgb(Theme.IsLight ? 24 : 26, Theme.IsLight ? 0 : 255, Theme.IsLight ? 0 : 255, Theme.IsLight ? 0 : 255);
             using (var p = new Pen(c, Math.Max(1f, sc >= 1.75f ? 1.25f : 1f)))
                 g.DrawLine(p, pad, y, e.Item.Width - pad, y);
         }
 
         protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
         {
-            Theme.Crisp(e.Graphics);
+            var g = e.Graphics;
+            Theme.Crisp(g);
+            float sc = Scale(e.ToolStrip);
             bool isShortcut = e.Item is ToolStripMenuItem mi && mi.ShortcutKeyDisplayString == e.Text;
-            e.TextColor = !e.Item.Enabled ? Theme.Dim : isShortcut ? Theme.Dim : Theme.Text;
-            base.OnRenderItemText(e);
+            Color fg = !e.Item.Enabled ? Theme.Dim : isShortcut ? Theme.Dim : Theme.Text;
+            bool semi = !isShortcut && e.Item.Font != null && (e.Item.Font.Bold || e.Item.Font.Name == Fonts.SansSemi);
+            Font font = Theme.Ui(semi ? Weight.SemiBold : Weight.Medium, isShortcut ? Theme.MenuPt - 0.5f : Theme.MenuPt, sc);
+            var flags = TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding
+                | (isShortcut ? TextFormatFlags.Right : TextFormatFlags.Left);
+            TextRenderer.DrawText(g, e.Text ?? "", font, e.TextRectangle, fg, flags);
         }
 
         protected override void OnRenderArrow(ToolStripArrowRenderEventArgs e)

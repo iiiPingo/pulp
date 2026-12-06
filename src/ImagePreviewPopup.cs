@@ -96,7 +96,7 @@ namespace Pulp
         [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr hObj);
         [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
 
-        readonly Store store;
+        Store store;
         readonly System.Windows.Forms.Timer dwellTimer = new System.Windows.Forms.Timer { Interval = 260 };
         readonly PreviewCache cache = new PreviewCache(4);
 
@@ -141,6 +141,15 @@ namespace Pulp
         protected override bool ShowWithoutActivation => true;
 
         int S(float v) => (int)Math.Round(v * scale);
+
+        public void SetStore(Store s)
+        {
+            Dismiss(instant: true);
+            cache.Clear();
+            currentBmp = null;
+            prevBmp = null;
+            store = s;
+        }
 
         public void HoverImage(Item it, Rectangle rowScreen, Rectangle ownerScreen, float uiScale)
         {

@@ -83,6 +83,19 @@ namespace Pulp
             db.Exec("CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT)");
         }
 
+        public void FlushAndClose()
+        {
+            try
+            {
+                lock (db.Gate)
+                {
+                    try { db.Exec("PRAGMA wal_checkpoint(TRUNCATE)"); } catch { }
+                }
+            }
+            catch { }
+            db.Dispose();
+        }
+
         public void Dispose() => db.Dispose();
 
         public static string Sha1(byte[] data)

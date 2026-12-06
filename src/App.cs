@@ -83,6 +83,14 @@ namespace Pulp
                 try { a(); } catch (Exception ex) { Log.Crash(ex); }
         }
         public void Post(Action a) { try { q.Add(a); } catch { } }
+        public void Flush()
+        {
+            using (var done = new ManualResetEventSlim(false))
+            {
+                try { q.Add(() => done.Set()); done.Wait(5000); }
+                catch { }
+            }
+        }
         public void Dispose() { try { q.CompleteAdding(); } catch { } }
     }
 
@@ -125,7 +133,7 @@ namespace Pulp
     class App : ApplicationContext
     {
         public readonly Settings S;
-        public readonly Store Store;
+        public Store Store { get; private set; }
         public readonly Icon AppIcon;
         public readonly PulpPanel Panel;
         public LinkCleaner Cleaner { get; private set; }
@@ -152,6 +160,7 @@ namespace Pulp
             S = Settings.Load();
             Motion.SmoothUiEnabled = S.SmoothUi;
             Theme.SetMode(S.Theme);
+            if (Theme.TryHex(S.Accent, out var savedAccent)) Theme.SetAccent(savedAccent);
             Store = OpenStore();
             Cleaner = LinkCleaner.LoadDefault();
             if (S.FirstRun) { Settings.StartWithWindows = true; S.Save(); }
@@ -201,19 +210,20 @@ namespace Pulp
 
         Store OpenStore()
         {
-            Directory.CreateDirectory(Settings.Dir);
-            try { return new Store(Settings.Dir); }
+            string dir = S.EffectiveDataDir;
+            Directory.CreateDirectory(dir);
+            try { return new Store(dir); }
             catch (DllNotFoundException) { throw new Exception("Windows' built-in SQLite (winsqlite3.dll) is missing. Pulp needs Windows 10 or 11."); }
             catch (Exception ex)
             {
                 // a damaged database shouldn't stop the app: set it aside and start a fresh one
                 Log.Crash(ex);
-                string db = Path.Combine(Settings.Dir, "history.db");
+                string db = Path.Combine(dir, "history.db");
                 if (!File.Exists(db)) throw;
                 string stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
                 foreach (var ext in new[] { "", "-wal", "-shm" })
-                    try { if (File.Exists(db + ext)) File.Move(db + ext, Path.Combine(Settings.Dir, "history.broken-" + stamp + ".db" + ext)); } catch { }
-                return new Store(Settings.Dir);
+                    try { if (File.Exists(db + ext)) File.Move(db + ext, Path.Combine(dir, "history.broken-" + stamp + ".db" + ext)); } catch { }
+                return new Store(dir);
             }
         }
 
@@ -573,7 +583,73 @@ namespace Pulp
 
         public void OpenDataFolder()
         {
-            try { Process.Start("explorer.exe", "\"" + Settings.Dir + "\""); } catch { }
+            try
+            {
+                string dir = S.EffectiveDataDir;
+                Directory.CreateDirectory(dir);
+                Process.Start("explorer.exe", "\"" + dir + "\"");
+            }
+            catch { }
+        }
+
+        public bool ChangeDataDirectory(IWin32Window owner = null)
+        {
+            IWin32Window parent = owner ?? (Panel.Visible ? Panel : null);
+            Panel.SuppressHide = true;
+            modal++;
+            string picked;
+            try { picked = FolderPicker.Pick(parent, "Choose Pulp data folder", S.EffectiveDataDir); }
+            finally { modal--; Panel.SuppressHide = false; }
+
+            if (string.IsNullOrWhiteSpace(picked))
+            {
+                if (owner == null && Panel.Visible) { Panel.Activate(); Panel.FocusSearch(); }
+                return false;
+            }
+
+            string currentDir = S.EffectiveDataDir;
+            string err = DataDir.ValidateTarget(currentDir, picked);
+            if (err != null)
+            {
+                Panel.SuppressHide = true;
+                modal++;
+                try { MessageBox.Show(parent, err, "Change directory", MessageBoxButtons.OK, MessageBoxIcon.Information); }
+                finally { modal--; Panel.SuppressHide = false; }
+                return false;
+            }
+
+            // Pause captures and drain worker so nothing touches Store while moving files
+            bool wasPaused = S.Paused;
+            S.Paused = true;
+            captureTimer.Stop();
+            worker.Flush();
+            Panel.PrepareStoreSwap();
+            Store.FlushAndClose();
+
+            try
+            {
+                DataDir.Migrate(currentDir, picked);
+                string normPicked = DataDir.Normalize(picked);
+                S.DataDir = DataDir.PathsEqual(normPicked, Settings.Dir) ? "" : normPicked;
+                S.Paused = wasPaused;
+                S.Save();
+                Store = OpenStore();
+                Panel.SetStore(Store);
+                settingsForm?.RefreshDataDir();
+                Balloon("Pulp", "Data folder moved to " + S.EffectiveDataDir, ToolTipIcon.None, OpenDataFolder);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Log.Crash(ex);
+                S.Paused = wasPaused;
+                try { Store = OpenStore(); Panel.SetStore(Store); } catch (Exception ex2) { Log.Crash(ex2); }
+                Panel.SuppressHide = true;
+                modal++;
+                try { MessageBox.Show(parent, "Couldn't move the data folder: " + ex.Message + "\n\nYour original files were kept.", "Change directory", MessageBoxButtons.OK, MessageBoxIcon.Error); }
+                finally { modal--; Panel.SuppressHide = false; }
+                return false;
+            }
         }
 
         public void SetPaused(bool p)
@@ -671,6 +747,24 @@ namespace Pulp
             catch (Exception ex) { Log.Crash(ex); }
         }
 
+        // Accent colour: updates all open windows and tray icon live and saves accent=#RRGGBB in settings.ini
+        public void ApplyAccent(Color c)
+        {
+            try
+            {
+                var before = Theme.P;
+                var accentBefore = Theme.AccentText;
+                c = Color.FromArgb(255, c.R, c.G, c.B);
+                Theme.SetAccent(c);
+                S.Accent = c.ToArgb() == Theme.DefaultAccent.ToArgb() ? "" : Theme.Hex(c);
+                S.Save();
+                UpdateTray();
+                Panel.ApplyTheme(before, accentBefore);
+                if (settingsForm != null && !settingsForm.IsDisposed) settingsForm.ApplyTheme(before, accentBefore);
+            }
+            catch (Exception ex) { Log.Crash(ex); }
+        }
+
         public void CopyOriginal(Item it)
         {
             var f = Store.Get(it.Id);
@@ -713,9 +807,15 @@ namespace Pulp
             }));
         }
 
-        ToolStripMenuItem Mi(string text, Action click, bool check = false, bool isChecked = false, string keys = null)
+        ToolStripMenuItem Mi(string text, Action click, bool check = false, bool isChecked = false, string keys = null, Font font = null)
         {
-            var it = new ToolStripMenuItem(text) { ForeColor = Theme.Text, Checked = check && isChecked, Padding = new Padding(4, 4, 4, 4) };
+            var it = new ToolStripMenuItem(text)
+            {
+                ForeColor = Theme.Text,
+                Checked = check && isChecked,
+                Padding = new Padding(6, 5, 6, 5),
+            };
+            if (font != null) it.Font = font;
             if (keys != null) it.ShortcutKeyDisplayString = keys;
             if (click != null) it.Click += (o, e) => { try { click(); } catch (Exception ex) { Log.Crash(ex); } };
             return it;
@@ -724,19 +824,21 @@ namespace Pulp
         void BuildMenu()
         {
             menu.Items.Clear();
-            var open = Mi("Open Pulp", OpenFromTray, keys: S.Hotkey.ToString());
-            open.Font = Theme.Ui(Weight.SemiBold, Theme.MenuPt, menu.Font.Size / Fonts.Px(Theme.MenuPt, 1f));
-            menu.Items.Add(open);
-            menu.Items.Add(Mi("Pause recording", () => SetPaused(!S.Paused), true, S.Paused));
+            float sc = MenuLayout.ScaleFromFontPx(menu.Font.Size);
+            Font fReg = Theme.Ui(Weight.Medium, Theme.MenuPt, sc);
+            Font fSemi = Theme.Ui(Weight.SemiBold, Theme.MenuPt, sc);
+            menu.Items.Add(Mi("Open Pulp", OpenFromTray, keys: S.Hotkey.ToString(), font: fSemi));
+            menu.Items.Add(Mi("Pause recording", () => SetPaused(!S.Paused), true, S.Paused, font: fReg));
             menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add(Mi("Clean links", () => { S.CleanLinks = !S.CleanLinks; S.Save(); }, true, S.CleanLinks));
-            menu.Items.Add(Mi("Keep screenshots and images", () => { S.SaveImages = !S.SaveImages; S.Save(); }, true, S.SaveImages));
-            menu.Items.Add(Mi("Start with Windows", () => { Settings.StartWithWindows = !Settings.StartWithWindows; }, true, Settings.StartWithWindows));
-            menu.Items.Add(Mi("Settings…", () => OpenSettings()));
-            menu.Items.Add(Mi("Open data folder", OpenDataFolder));
+            menu.Items.Add(Mi("Clean links", () => { S.CleanLinks = !S.CleanLinks; S.Save(); }, true, S.CleanLinks, font: fReg));
+            menu.Items.Add(Mi("Keep screenshots and images", () => { S.SaveImages = !S.SaveImages; S.Save(); }, true, S.SaveImages, font: fReg));
+            menu.Items.Add(Mi("Start with Windows", () => { Settings.StartWithWindows = !Settings.StartWithWindows; }, true, Settings.StartWithWindows, font: fReg));
+            menu.Items.Add(Mi("Settings…", () => OpenSettings(), font: fReg));
+            menu.Items.Add(Mi("Open data folder", OpenDataFolder, font: fReg));
+            menu.Items.Add(Mi("Change directory…", () => ChangeDataDirectory(), font: fReg));
             menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add(Mi("Clear history…", ClearHistory));
-            menu.Items.Add(Mi("Exit", Exit));
+            menu.Items.Add(Mi("Clear history…", ClearHistory, font: fReg));
+            menu.Items.Add(Mi("Exit", Exit, font: fReg));
         }
 
         public void ShowMainMenu(Point screen)
@@ -749,24 +851,25 @@ namespace Pulp
 
         public void ShowRowMenu(Item it, Point screen)
         {
-            var m = new PulpContextMenu { Font = MenuFont(Panel.MonitorScale), ShowImageMargin = false };
+            Font fReg = MenuFont(Panel.MonitorScale);
+            var m = new PulpContextMenu { Font = fReg, ShowImageMargin = false };
             bool canPaste = S.PasteOnEnter && ValidTarget(Panel.Target);
             IntPtr target = Panel.Target;
-            if (canPaste) m.Items.Add(Mi("Paste", () => Use(it, false, false, target), keys: "Enter"));
-            if (canPaste && it.Kind != Kind.Image) m.Items.Add(Mi(it.Kind == Kind.Files ? "Paste as file paths" : "Paste as plain text", () => Use(it, true, false, target)));
-            m.Items.Add(Mi("Copy", () => Use(it, false, true, IntPtr.Zero), keys: canPaste ? "Ctrl+Enter" : "Enter"));
+            if (canPaste) m.Items.Add(Mi("Paste", () => Use(it, false, false, target), keys: "Enter", font: fReg));
+            if (canPaste && it.Kind != Kind.Image) m.Items.Add(Mi(it.Kind == Kind.Files ? "Paste as file paths" : "Paste as plain text", () => Use(it, true, false, target), font: fReg));
+            m.Items.Add(Mi("Copy", () => Use(it, false, true, IntPtr.Zero), keys: canPaste ? "Ctrl+Enter" : "Enter", font: fReg));
             m.Items.Add(new ToolStripSeparator());
-            m.Items.Add(Mi(it.Pinned ? "Unpin" : "Pin", () => TogglePin(it), keys: "Ctrl+P"));
+            m.Items.Add(Mi(it.Pinned ? "Unpin" : "Pin", () => TogglePin(it), keys: "Ctrl+P", font: fReg));
             if (it.Kind == Kind.Image)
             {
-                m.Items.Add(Mi("Save as PNG…", () => SaveImageAs(it), keys: "Ctrl+S"));
-                m.Items.Add(Mi("Open image", () => OpenImage(it)));
+                m.Items.Add(Mi("Save as PNG…", () => SaveImageAs(it), keys: "Ctrl+S", font: fReg));
+                m.Items.Add(Mi("Open image", () => OpenImage(it), font: fReg));
             }
-            if (it.Kind == Kind.Files) m.Items.Add(Mi("Show in folder", () => ShowFileInFolder(it)));
-            if (it.Kind == Kind.Link) m.Items.Add(Mi("Open link", () => OpenLink(it)));
-            if (it.Original != null) m.Items.Add(Mi("Copy original link (before cleaning)", () => CopyOriginal(it)));
+            if (it.Kind == Kind.Files) m.Items.Add(Mi("Show in folder", () => ShowFileInFolder(it), font: fReg));
+            if (it.Kind == Kind.Link) m.Items.Add(Mi("Open link", () => OpenLink(it), font: fReg));
+            if (it.Original != null) m.Items.Add(Mi("Copy original link (before cleaning)", () => CopyOriginal(it), font: fReg));
             m.Items.Add(new ToolStripSeparator());
-            m.Items.Add(Mi("Delete", () => DeleteItem(it), keys: "Del"));
+            m.Items.Add(Mi("Delete", () => DeleteItem(it), keys: "Del", font: fReg));
             Panel.SuppressHide = true;
             m.Closed += (o, e) => ReleasePanel();
             m.Show(screen);

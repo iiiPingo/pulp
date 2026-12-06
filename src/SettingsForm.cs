@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
-using System.Drawing.Text;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
@@ -12,7 +11,7 @@ using System.Windows.Forms;
 
 namespace Pulp
 {
-    // ---------------------------------------------------------------- small dark controls
+    // ---------------------------------------------------------------- small themed controls
     static class Ux
     {
         [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)] static extern int SetWindowTheme(IntPtr h, string app, string idList);
@@ -34,6 +33,38 @@ namespace Pulp
         }
     }
 
+    // Grouped rounded card surface (Blend-style): vertical sheen + directional 1px specular rim across Dark, OLED, Light.
+    class SettingsCard : Panel
+    {
+        readonly float s;
+        readonly string title;
+        readonly Font fHead;
+        public SettingsCard(float scale, string header = null)
+        {
+            s = scale;
+            title = header;
+            fHead = Theme.Ui(Weight.SemiBold, 10.5f, scale);
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            BackColor = Theme.Card;
+            ForeColor = Theme.Text;
+            Font = Theme.Ui(Weight.Medium, 10f, scale);
+        }
+        int S(float v) => (int)Math.Round(v * s);
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            Theme.Crisp(g);
+            g.Clear(Parent != null ? Parent.BackColor : Theme.Bg);
+            var r = new RectangleF(0, 0, Width, Height);
+            Surface.FillCard(g, r, S(10), s);
+            if (!string.IsNullOrEmpty(title))
+            {
+                TextRenderer.DrawText(g, title, fHead, new Rectangle(S(16), S(10), Math.Max(0, Width - S(32)), S(24)), Theme.Text,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
+            }
+        }
+    }
+
     class DarkBox : Panel
     {
         public readonly TextBox Box;
@@ -43,7 +74,7 @@ namespace Pulp
         {
             s = scale;
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
-            BackColor = Theme.Bg;
+            BackColor = Theme.Card;
             Padding = multiline ? new Padding(S(10), S(8), S(4), S(8)) : new Padding(S(10), S(7), S(10), S(5));
             Box = new CrispTextBox
             {
@@ -62,7 +93,7 @@ namespace Pulp
         protected override void OnPaint(PaintEventArgs e)
         {
             Theme.Crisp(e.Graphics);
-            e.Graphics.Clear(Theme.Bg);
+            e.Graphics.Clear(Parent != null ? Parent.BackColor : Theme.Bg);
             var r = new RectangleF(0, 0, Width, Height);
             Surface.FillRecessed(e.Graphics, r, S(8), s, focusAlpha, Box.ReadOnly && Box.Multiline);
         }
@@ -82,7 +113,7 @@ namespace Pulp
             Text = text;
             Font = Theme.Ui(Weight.Medium, 10f, scale);
             ForeColor = Theme.Text;
-            BackColor = Theme.Bg;
+            BackColor = Theme.Card;
             Cursor = Cursors.Hand;
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.Selectable, true);
             Height = S(28);
@@ -118,7 +149,7 @@ namespace Pulp
         {
             var g = e.Graphics;
             Theme.Crisp(g);
-            g.Clear(BackColor);
+            g.Clear(Parent != null ? Parent.BackColor : BackColor);
             float t = Math.Max(0f, Math.Min(1f, anim));
             var pill = new RectangleF(S(1), (Height - S(20)) / 2f, S(40), S(20));
             if (t > 0.01f)
@@ -145,7 +176,7 @@ namespace Pulp
             using (var b = new SolidBrush(knobC))
                 g.FillEllipse(b, kx, pill.Y + (pill.Height - d) / 2f, d, d);
             TextRenderer.DrawText(g, Text, Font, new Rectangle(S(52), 0, Width - S(52), Height), Enabled ? ForeColor : Theme.Dim,
-                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
         }
     }
 
@@ -177,7 +208,7 @@ namespace Pulp
         {
             var g = e.Graphics;
             Theme.Crisp(g);
-            g.Clear(BackColor);
+            g.Clear(Parent != null ? Parent.BackColor : BackColor);
             var r = new RectangleF(0, 0, Width, Height);
             float rad = S(8);
             Color fg;
@@ -201,7 +232,8 @@ namespace Pulp
                 Theme.Stroke(g, new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f), Theme.Accent, rad, Math.Max(1, s));
             if (Selected)
                 Theme.Fill(g, new RectangleF(Width / 2f - S(8), Height - S(5), S(16), S(2.5f)), Theme.Accent, S(1.25f));
-            TextRenderer.DrawText(g, Text, Font, new Rectangle(0, 0, Width, Height), fg, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
+            TextRenderer.DrawText(g, Text, Font, new Rectangle(0, 0, Width, Height), fg,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
         }
     }
 
@@ -219,7 +251,7 @@ namespace Pulp
             s = scale;
             Items = items;
             Font = Theme.Ui(Weight.Medium, 10f, scale);
-            BackColor = Theme.Bg;
+            BackColor = Theme.Card;
             ForeColor = Theme.Text;
             Cursor = Cursors.Hand;
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.Selectable, true);
@@ -270,7 +302,7 @@ namespace Pulp
         {
             var g = e.Graphics;
             Theme.Crisp(g);
-            g.Clear(BackColor);
+            g.Clear(Parent != null ? Parent.BackColor : BackColor);
             var track = new RectangleF(0, 0, Width, Height);
             Surface.FillRecessed(g, track, S(9), s, Focused ? 0.6f : 0f);
             if (!pillInit) { pillInit = true; pillX = Cell(index).X; }
@@ -290,6 +322,142 @@ namespace Pulp
                 TextRenderer.DrawText(g, Items[i], Font, c, sel || i == hover ? Theme.Text : Theme.Sub,
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
             }
+        }
+    }
+
+    // Blend-style accent swatch row with spring hover (naturalFreq: 38f, dampingRatio: 0.7f),
+    // selected outer ring + inner card gap ring, and "+" custom colour picker button.
+    class AccentPicker : Control
+    {
+        readonly float s;
+        readonly Font fPlus;
+        readonly Dictionary<string, float> swT = new Dictionary<string, float>();
+        string hoverKey;
+        public event Action<Color> ColorPicked;
+        public event Action CustomClicked;
+
+        public AccentPicker(float scale)
+        {
+            s = scale;
+            fPlus = Theme.Ui(Weight.SemiBold, 11f, scale);
+            BackColor = Theme.Card;
+            ForeColor = Theme.Text;
+            Cursor = Cursors.Hand;
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            Height = S(34);
+        }
+
+        int S(float v) => (int)Math.Round(v * s);
+        float Sf(float v) => v * s;
+        float SwT(string key) => swT.TryGetValue(key, out float v) ? v : 0f;
+        static float Lerp(float a, float b, float t) => a + (b - a) * t;
+
+        void SwatchAnim(string key, float to)
+        {
+            Motion.SpringTo(this, "sw:" + key, to, omega: 38f, onUpdate: v => { swT[key] = v; if (!IsDisposed) Invalidate(); }, initial: SwT(key), dampingRatio: 0.7f);
+        }
+
+        Rectangle SwatchBox(int i)
+        {
+            int total = Theme.Presets.Length + 1;
+            int d = S(24);
+            int pad = S(4);
+            int span = Math.Max(d, Width - pad * 2 - d);
+            int x = pad + span * i / Math.Max(1, total - 1);
+            int y = (Height - d) / 2;
+            return new Rectangle(x, y, d, d);
+        }
+
+        string HitAt(Point p)
+        {
+            for (int i = 0; i < Theme.Presets.Length; i++)
+                if (Rectangle.Inflate(SwatchBox(i), S(3), S(3)).Contains(p)) return "p:" + i;
+            if (Rectangle.Inflate(SwatchBox(Theme.Presets.Length), S(3), S(3)).Contains(p)) return "custom";
+            return null;
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            string h = HitAt(e.Location);
+            if (h != hoverKey)
+            {
+                if (hoverKey != null) SwatchAnim(hoverKey, 0f);
+                hoverKey = h;
+                if (hoverKey != null) SwatchAnim(hoverKey, 1f);
+                Cursor = hoverKey != null ? Cursors.Hand : Cursors.Default;
+                Invalidate();
+            }
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            base.OnMouseLeave(e);
+            if (hoverKey != null)
+            {
+                SwatchAnim(hoverKey, 0f);
+                hoverKey = null;
+                Invalidate();
+            }
+        }
+
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            base.OnMouseUp(e);
+            if (e.Button != MouseButtons.Left) return;
+            string h = HitAt(e.Location);
+            if (h == null) return;
+            if (h == "custom") CustomClicked?.Invoke();
+            else if (h.StartsWith("p:", StringComparison.Ordinal) && int.TryParse(h.Substring(2), out int idx) && idx >= 0 && idx < Theme.Presets.Length)
+                ColorPicked?.Invoke(Theme.Presets[idx]);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            Theme.Crisp(g);
+            g.Clear(Parent != null ? Parent.BackColor : BackColor);
+
+            var picked = Theme.Accent;
+            bool isPreset = false;
+            for (int i = 0; i < Theme.Presets.Length; i++)
+            {
+                string key = "p:" + i;
+                var box = SwatchBox(i);
+                var mid = new PointF(box.X + box.Width / 2f, box.Y + box.Height / 2f);
+                bool sel = Theme.Presets[i].ToArgb() == picked.ToArgb();
+                if (sel)
+                {
+                    isPreset = true;
+                    Theme.Disc(g, mid, box.Width / 2f + Sf(2f), Theme.Text);
+                    Theme.Disc(g, mid, box.Width / 2f, Theme.Card);
+                }
+                float inset = sel ? Sf(2.5f) : Lerp(Sf(3f), Sf(0.5f), SwT(key));
+                Theme.Disc(g, mid, box.Width / 2f - inset, Theme.Presets[i]);
+            }
+
+            var cbox = SwatchBox(Theme.Presets.Length);
+            var cmid = new PointF(cbox.X + cbox.Width / 2f, cbox.Y + cbox.Height / 2f);
+            bool customSel = !isPreset;
+            if (customSel)
+            {
+                Theme.Disc(g, cmid, cbox.Width / 2f + Sf(2f), Theme.Text);
+                Theme.Disc(g, cmid, cbox.Width / 2f, Theme.Card);
+            }
+            Color cFill = customSel ? picked : (hoverKey == "custom" ? Theme.CardHover : Theme.CardHi);
+            float cInset = customSel ? Sf(2.5f) : Lerp(Sf(2f), Sf(0.5f), SwT("custom"));
+            Theme.Disc(g, cmid, cbox.Width / 2f - cInset, cFill);
+            if (!customSel)
+            {
+                TextRenderer.DrawText(g, "+", fPlus, cbox, hoverKey == "custom" ? Theme.Text : Theme.Sub,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
+            }
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) Motion.CancelOwner(this);
+            base.Dispose(disposing);
         }
     }
 
@@ -314,10 +482,11 @@ namespace Pulp
         // controls
         DarkBox hotkeyBox, maxItems, imageCap, keepFmt, rules, tryLink, ignored;
         Toggle tPaste, tHide, tStart, tPaused, tSmoothUi, tImages, tClean;
-        Label imageUsage, tryResult, rulesErrors;
+        Label imageUsage, dataDirLabel, tryResult, rulesErrors;
         FlatBtn rulesMine, rulesBuiltIn;
         ComboBox runningApps;
         Segmented themePick;
+        AccentPicker accentPick;
         Hotkey pendingHotkey;
         bool hotkeySuspended, showingBuiltIn;
         string userRulesText;
@@ -326,9 +495,9 @@ namespace Pulp
         int NavExpanded => S(168);
         int NavCollapsed => S(52);
         int NavW => (int)Math.Round(navWAnim > 0 ? navWAnim : (sidebarCollapsed ? NavCollapsed : NavExpanded));
-        int W => S(700);
-        int H => S(590);
-        Rectangle Content => new Rectangle(NavW + S(24), S(20), W - NavW - S(48), H - S(90));
+        int W => S(720);
+        int H => S(620);
+        Rectangle Content => new Rectangle(NavW + S(20), S(16), W - NavW - S(40), H - S(82));
         Rectangle ToggleRect => new Rectangle(sidebarCollapsed ? (NavW - S(32)) / 2 : NavW - S(38), S(19), S(32), S(32));
 
         public SettingsForm(App a, string startPage)
@@ -360,6 +529,7 @@ namespace Pulp
             fNav = Theme.Ui(Weight.Medium, 10.5f, s);
             fNavIcon = Theme.Icon(11.5f, s);
             fLogo = Theme.Ui(Weight.SemiBold, 13f, s);
+            Font = fBody;
         }
 
         void Build(string startPage)
@@ -373,11 +543,11 @@ namespace Pulp
             BuildLinks();
             BuildIgnored();
 
-            saveBtn = new FlatBtn("Save", s, true) { Location = new Point(W - S(24) - S(96), H - S(52)) };
+            saveBtn = new FlatBtn("Save", s, true) { Location = new Point(W - S(20) - S(96), H - S(50)) };
             saveBtn.Click += (o, e) => Save();
             cancelBtn = new FlatBtn("Cancel", s) { Location = new Point(saveBtn.Left - S(104), saveBtn.Top) };
             cancelBtn.Click += (o, e) => Close();
-            status = new CrispLabel { AutoSize = false, Location = new Point(NavW + S(24), saveBtn.Top), Size = new Size(cancelBtn.Left - NavW - S(36), saveBtn.Height), ForeColor = Theme.Red, Font = fSmall, TextAlign = ContentAlignment.MiddleLeft, BackColor = Theme.Bg };
+            status = new CrispLabel { AutoSize = false, Location = new Point(NavW + S(20), saveBtn.Top), Size = new Size(cancelBtn.Left - NavW - S(32), saveBtn.Height), ForeColor = Theme.Red, Font = fSmall, TextAlign = ContentAlignment.MiddleLeft, BackColor = Theme.Bg };
             Controls.Add(saveBtn);
             Controls.Add(cancelBtn);
             Controls.Add(status);
@@ -391,11 +561,18 @@ namespace Pulp
         void LayoutSidebarDependent()
         {
             var c = Content;
-            foreach (var p in pagePanels) { p.Location = c.Location; p.Size = c.Size; }
+            foreach (var p in pagePanels)
+            {
+                p.Location = c.Location;
+                p.Size = c.Size;
+                int cardW = c.Width - (p.VerticalScroll.Visible ? SystemInformation.VerticalScrollBarWidth + S(4) : 0);
+                foreach (Control child in p.Controls)
+                    if (child is SettingsCard) child.Width = cardW;
+            }
             if (status != null && cancelBtn != null)
             {
-                status.Location = new Point(NavW + S(24), saveBtn.Top);
-                status.Size = new Size(Math.Max(S(40), cancelBtn.Left - NavW - S(36)), saveBtn.Height);
+                status.Location = new Point(NavW + S(20), saveBtn.Top);
+                status.Size = new Size(Math.Max(S(40), cancelBtn.Left - NavW - S(32)), saveBtn.Height);
             }
         }
 
@@ -442,14 +619,13 @@ namespace Pulp
         public void Rescale(float d, Rectangle? suggested)
         {
             if (Math.Abs(d - s) < 0.001f) { if (suggested.HasValue) Location = suggested.Value.Location; return; }
-            // what's on screen now
             var on = new[] { tPaste.On, tHide.On, tStart.On, tPaused.On, tSmoothUi.On, tImages.On, tClean.On };
             var texts = new[] { maxItems.Box.Text, imageCap.Box.Text, keepFmt.Box.Text, tryLink.Box.Text, ignored.Box.Text };
             object running = runningApps.SelectedItem;
             bool builtIn = showingBuiltIn;
             string st = status.Text;
             int pg = page;
-            if (hotkeyBox.Box.Focused) ActiveControl = null;   // ends a shortcut capture cleanly
+            if (hotkeyBox.Box.Focused) ActiveControl = null;
 
             SuspendLayout();
             var old = new List<Control>();
@@ -465,7 +641,7 @@ namespace Pulp
             ShowRules(builtIn);
             status.Text = st;
             if (suggested.HasValue) Location = suggested.Value.Location;
-            else if (Visible) CenterToScreen();   // opened on a monitor with another DPI: centred again at the new size
+            else if (Visible) CenterToScreen();
             ResumeLayout(true);
             Invalidate(true);
         }
@@ -476,13 +652,20 @@ namespace Pulp
             Theme.ApplyTitleBar(Handle);
         }
 
-        // live theme switch: owner-drawn controls repaint, native ones get their colours remapped by role
+        // live theme / accent switch: owner-drawn controls repaint, native ones get their colours remapped by role
         public void ApplyTheme(Palette before, Color accentBefore)
         {
             Theme.Recolour(this, before, accentBefore);
             if (themePick != null) themePick.Index = (int)Theme.Mode;
             if (IsHandleCreated) Theme.ApplyTitleBar(Handle);
             Invalidate(true);
+        }
+
+        public void RefreshDataDir()
+        {
+            if (dataDirLabel != null && !dataDirLabel.IsDisposed)
+                dataDirLabel.Text = app.S.EffectiveDataDir;
+            UpdateUsage();
         }
 
         protected override void OnKeyDown(KeyEventArgs e)
@@ -505,41 +688,55 @@ namespace Pulp
         }
 
         // ------------------------------------------------------------ layout helpers
-        Panel NewPage(string title, string subtitle)
+        Panel NewPage(string title, string subtitle, out int y)
         {
             var c = Content;
-            var p = new Panel { Location = c.Location, Size = c.Size, BackColor = Theme.Bg, Visible = false };
+            var p = new Panel { Location = c.Location, Size = c.Size, BackColor = Theme.Bg, Font = fBody, Visible = false, AutoScroll = true };
+            Ux.DarkScrollbars(p);
             p.Controls.Add(new CrispLabel { Text = title, Font = fTitle, ForeColor = Theme.Text, AutoSize = true, Location = new Point(0, 0), BackColor = Theme.Bg });
             if (subtitle != null)
-                p.Controls.Add(new CrispLabel { Text = subtitle, Font = fSmall, ForeColor = Theme.Sub, AutoSize = false, Size = new Size(c.Width, S(36)), Location = new Point(0, S(34)), BackColor = Theme.Bg });
+            {
+                p.Controls.Add(new CrispLabel { Text = subtitle, Font = fSmall, ForeColor = Theme.Sub, AutoSize = false, Size = new Size(c.Width - S(4), S(34)), Location = new Point(0, S(32)), BackColor = Theme.Bg });
+                y = S(72);
+            }
+            else y = S(38);
             Controls.Add(p);
             pagePanels.Add(p);
             return p;
         }
 
-        Label Lbl(Panel p, string text, int y, Color? color = null, Font f = null, int h = 0, int x = 0, int w = 0)
+        SettingsCard AddCard(Panel p, string header, int y, int h)
         {
-            var l = new CrispLabel { Text = text, Font = f ?? fBody, ForeColor = color ?? Theme.Text, BackColor = Theme.Bg, AutoSize = h == 0 && w == 0, Location = new Point(x, y) };
-            if (h > 0 || w > 0) l.Size = new Size(w > 0 ? w : p.Width - x, h > 0 ? h : S(20));
+            int w = p.Width - S(18);
+            var card = new SettingsCard(s, header) { Location = new Point(0, y), Size = new Size(w, h) };
+            p.Controls.Add(card);
+            return card;
+        }
+
+        Label Lbl(Control p, string text, int y, Color? color = null, Font f = null, int h = 0, int x = 16, int w = 0)
+        {
+            int sx = S(x);
+            var l = new CrispLabel { Text = text, Font = f ?? fBody, ForeColor = color ?? Theme.Text, BackColor = p.BackColor, AutoSize = h == 0 && w == 0, Location = new Point(sx, y) };
+            if (h > 0 || w > 0) l.Size = new Size(w > 0 ? w : Math.Max(S(40), p.Width - sx - S(16)), h > 0 ? h : S(20));
             p.Controls.Add(l);
             return l;
         }
 
-        Toggle AddToggle(Panel p, string text, int y, bool value)
+        Toggle AddToggle(Control p, string text, int y, bool value)
         {
-            var t = new Toggle(text, s) { Location = new Point(0, y), Width = p.Width, On = value };
+            var t = new Toggle(text, s) { Location = new Point(S(16), y), Width = Math.Max(S(120), p.Width - S(32)), BackColor = p.BackColor, On = value };
             p.Controls.Add(t);
             return t;
         }
 
-        DarkBox Box(Panel p, int x, int y, int w, int h, bool multiline = false, bool mono = false)
+        DarkBox Box(Control p, int x, int y, int w, int h, bool multiline = false, bool mono = false)
         {
-            var b = new DarkBox(s, multiline, mono) { Location = new Point(x, y), Size = new Size(w, h) };
+            var b = new DarkBox(s, multiline, mono) { Location = new Point(x, y), Size = new Size(w, h), BackColor = p.BackColor };
             p.Controls.Add(b);
             return b;
         }
 
-        DarkBox Number(Panel p, int x, int y, int value)
+        DarkBox Number(Control p, int x, int y, int value)
         {
             var b = Box(p, x, y, S(96), S(32));
             b.Box.Text = value.ToString();
@@ -548,19 +745,21 @@ namespace Pulp
             return b;
         }
 
-        // "label [ 123 ] suffix", placed by measured text width
-        DarkBox LabeledNumber(Panel p, string label, string suffix, int y, int value)
+        // "label [ 123 ] suffix", placed by measured text width inside a card
+        DarkBox LabeledNumber(Control p, string label, string suffix, int y, int value)
         {
-            var l = Lbl(p, label, y + S(6));
-            int w = TextRenderer.MeasureText(label, fBody).Width;
-            var box = Number(p, w + S(10), y, value);
-            Lbl(p, suffix, y + S(6), x: box.Right + S(10));
+            Lbl(p, label, y + S(6));
+            int w = TextRenderer.MeasureText(label, fBody, Size.Empty, TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding).Width;
+            var box = Number(p, S(16) + w + S(10), y, value);
+            Lbl(p, suffix, y + S(6), x: 0);
+            var suf = p.Controls[p.Controls.Count - 1];
+            suf.Location = new Point(box.Right + S(10), y + S(6));
             return box;
         }
 
-        FlatBtn Btn(Panel p, string text, int x, int y, int w, Action click)
+        FlatBtn Btn(Control p, string text, int x, int y, int w, Action click)
         {
-            var b = new FlatBtn(text, s) { Location = new Point(x, y), Size = new Size(w, S(32)) };
+            var b = new FlatBtn(text, s) { Location = new Point(x, y), Size = new Size(w, S(32)), BackColor = p.BackColor };
             b.Click += (o, e) => click();
             p.Controls.Add(b);
             return b;
@@ -569,20 +768,47 @@ namespace Pulp
         // ------------------------------------------------------------ pages
         void BuildGeneral()
         {
-            var p = NewPage("General", null);
-            int y = S(44);
-            Lbl(p, "Shortcut that opens Pulp", y);
-            hotkeyBox = Box(p, 0, y + S(24), S(220), S(32));
+            var p = NewPage("General", null, out int y);
+
+            // Card 1: Appearance (Theme + Accent swatches + Smooth UI)
+            var cApp = AddCard(p, "Appearance", y, S(202));
+            Lbl(cApp, "Theme", S(48));
+            themePick = new Segmented(s, "Dark", "OLED", "Light") { Location = new Point(S(88), S(40)), Index = (int)Theme.Mode, BackColor = cApp.BackColor };
+            themePick.Picked += i => app.ApplyTheme((ThemeMode)i);
+            cApp.Controls.Add(themePick);
+
+            Lbl(cApp, "Accent", S(94));
+            accentPick = new AccentPicker(s) { Location = new Point(S(84), S(86)), Width = cApp.Width - S(100), BackColor = cApp.BackColor };
+            accentPick.ColorPicked += c => app.ApplyAccent(c);
+            accentPick.CustomClicked += () =>
+            {
+                using (var dlg = new ColorPickerForm(s, Theme.Accent) { TopMost = TopMost })
+                {
+                    if (dlg.ShowDialog(this) == DialogResult.OK)
+                        app.ApplyAccent(dlg.SelectedColor);
+                }
+            };
+            cApp.Controls.Add(accentPick);
+
+            tSmoothUi = AddToggle(cApp, "Smooth UI", S(136), app.S.SmoothUi);
+            tSmoothUi.Changed += () => app.SetSmoothUi(tSmoothUi.On);
+            Lbl(cApp, "Smooth animations and scrolling. Turn off for lower CPU use.", S(164), Theme.Dim, fSmall, x: 68, h: S(18));
+            y += cApp.Height + S(12);
+
+            // Card 2: Shortcut & startup
+            var cKey = AddCard(p, "Shortcut & startup", y, S(176));
+            Lbl(cKey, "Shortcut that opens Pulp", S(40));
+            hotkeyBox = Box(cKey, S(16), S(64), S(190), S(32));
             var hb = hotkeyBox.Box;
             hb.ReadOnly = true;
-            hb.TabStop = false;          // capture starts only when clicked, never on its own
+            hb.TabStop = false;
             hb.ShortcutsEnabled = false;
             hb.BackColor = Theme.Field;
             hb.Cursor = Cursors.Hand;
             hb.Text = pendingHotkey.ToString();
-            var hint = Lbl(p, "Click the box, then press the new shortcut (use Ctrl, Alt or Win with a key).", y + S(26), Theme.Dim, fSmall, x: S(236), w: p.Width - S(236), h: S(34));
+            var hint = Lbl(cKey, "Click the box, then press the new shortcut (Ctrl, Alt or Win + key).", S(66), Theme.Dim, fSmall, x: 218, w: cKey.Width - S(234), h: S(34));
             hb.GotFocus += (o, e) => { if (!hotkeySuspended) { app.SuspendHotkey(); hotkeySuspended = true; } hint.Text = "Press the shortcut now… (Esc to cancel)"; hint.ForeColor = Theme.AccentText; };
-            hb.LostFocus += (o, e) => { if (hotkeySuspended) { app.ResumeHotkey(); hotkeySuspended = false; } hint.Text = "Click the box, then press the new shortcut (use Ctrl, Alt or Win with a key)."; hint.ForeColor = Theme.Dim; };
+            hb.LostFocus += (o, e) => { if (hotkeySuspended) { app.ResumeHotkey(); hotkeySuspended = false; } hint.Text = "Click the box, then press the new shortcut (Ctrl, Alt or Win + key)."; hint.ForeColor = Theme.Dim; };
             hb.PreviewKeyDown += (o, e) => e.IsInputKey = true;
             hb.KeyDown += (o, e) =>
             {
@@ -596,46 +822,47 @@ namespace Pulp
                 hint.Text = "Got it. Press Save to use " + pendingHotkey + ".";
                 hint.ForeColor = Theme.Sub;
             };
-            y += S(70);
-            tPaste = AddToggle(p, "Paste automatically when I press Enter", y, app.S.PasteOnEnter);
-            Lbl(p, "Off: Enter only copies, and you paste with Ctrl+V yourself.", y + S(25), Theme.Dim, fSmall, x: S(52), h: S(18));
-            y += S(48);
-            tHide = AddToggle(p, "Hide Pulp after pasting", y, app.S.HideAfterPaste);
-            y += S(32);
-            tStart = AddToggle(p, "Start Pulp with Windows", y, Settings.StartWithWindows);
-            y += S(32);
-            tPaused = AddToggle(p, "Pause recording", y, app.S.Paused);
-            y += S(32);
-            tSmoothUi = AddToggle(p, "Smooth UI", y, app.S.SmoothUi);
-            tSmoothUi.Changed += () => app.SetSmoothUi(tSmoothUi.On);
-            Lbl(p, "Smooth animations and scrolling. Turn off for lower CPU use.", y + S(25), Theme.Dim, fSmall, x: S(52), h: S(18));
-            y += S(50);
-            Lbl(p, "Theme", y + S(8));
-            themePick = new Segmented(s, "Dark", "OLED", "Light") { Location = new Point(S(80), y), Index = (int)Theme.Mode };
-            themePick.Picked += i => app.ApplyTheme((ThemeMode)i);
-            p.Controls.Add(themePick);
-            y += S(48);
-            Lbl(p, "Windows' own clipboard history (Win+V)", y, Theme.Text);
-            Lbl(p, "Pulp leaves Win+V alone. If you only want Pulp, turn off \"Clipboard history\" in Windows Settings > System > Clipboard.", y + S(22), Theme.Sub, fSmall, h: S(34));
-            Btn(p, "Open Windows clipboard settings", 0, y + S(58), S(250), () => { try { Process.Start(new ProcessStartInfo("ms-settings:clipboard") { UseShellExecute = true }); } catch { } });
+            tStart = AddToggle(cKey, "Start Pulp with Windows", S(106), Settings.StartWithWindows);
+            tPaused = AddToggle(cKey, "Pause recording", S(138), app.S.Paused);
+            y += cKey.Height + S(12);
+
+            // Card 3: Pasting
+            var cPaste = AddCard(p, "Pasting", y, S(126));
+            tPaste = AddToggle(cPaste, "Paste automatically when I press Enter", S(40), app.S.PasteOnEnter);
+            Lbl(cPaste, "Off: Enter only copies, and you paste with Ctrl+V yourself.", S(67), Theme.Dim, fSmall, x: 68, h: S(18));
+            tHide = AddToggle(cPaste, "Hide Pulp after pasting", S(90), app.S.HideAfterPaste);
+            y += cPaste.Height + S(12);
+
+            // Card 4: Windows clipboard
+            var cWin = AddCard(p, "Windows clipboard history (Win+V)", y, S(114));
+            Lbl(cWin, "Pulp leaves Win+V alone. If you only want Pulp, turn off \"Clipboard history\" in Windows Settings > System > Clipboard.", S(38), Theme.Sub, fSmall, h: S(32));
+            Btn(cWin, "Open Windows clipboard settings", S(16), S(72), S(240), () => { try { Process.Start(new ProcessStartInfo("ms-settings:clipboard") { UseShellExecute = true }); } catch { } });
         }
 
         void BuildHistory()
         {
-            var p = NewPage("History", "Pinned items are never removed. Lowering a limit removes the oldest unpinned items when you save.");
-            int y = S(80);
-            maxItems = LabeledNumber(p, "Keep up to", "text, link and file items", y, app.S.MaxItems);
-            y += S(48);
-            tImages = AddToggle(p, "Keep screenshots and images", y, app.S.SaveImages);
-            y += S(44);
-            imageCap = LabeledNumber(p, "Image storage limit", "MB", y, app.S.ImageCapMB);
-            imageUsage = Lbl(p, "", y + S(40), Theme.Dim, fSmall, h: S(18));
-            y += S(66);
-            keepFmt = LabeledNumber(p, "Keep formatting for the newest", "items", y, app.S.KeepFormatting);
-            Lbl(p, "Bold, colours and links are kept when those items are pasted. Older items paste as plain text.", y + S(40), Theme.Dim, fSmall, h: S(34));
-            y += S(80);
-            Btn(p, "Open data folder", 0, y, S(150), app.OpenDataFolder);
-            var clear = Btn(p, "Clear history…", S(160), y, S(140), () => { app.ClearHistoryFrom(this); UpdateUsage(); });
+            var p = NewPage("History", "Pinned items are never removed. Lowering a limit removes the oldest unpinned items when you save.", out int y);
+
+            // Card 1: Limits
+            var cLim = AddCard(p, "History limits", y, S(148));
+            maxItems = LabeledNumber(cLim, "Keep up to", "text, link and file items", S(40), app.S.MaxItems);
+            keepFmt = LabeledNumber(cLim, "Keep formatting for the newest", "items", S(82), app.S.KeepFormatting);
+            Lbl(cLim, "Bold, colours and links are kept when those items are pasted. Older items paste as plain text.", S(118), Theme.Dim, fSmall, h: S(20));
+            y += cLim.Height + S(12);
+
+            // Card 2: Images
+            var cImg = AddCard(p, "Images", y, S(140));
+            tImages = AddToggle(cImg, "Keep screenshots and images", S(40), app.S.SaveImages);
+            imageCap = LabeledNumber(cImg, "Image storage limit", "MB", S(74), app.S.ImageCapMB);
+            imageUsage = Lbl(cImg, "", S(112), Theme.Dim, fSmall, h: S(18));
+            y += cImg.Height + S(12);
+
+            // Card 3: Data folder & cleanup
+            var cData = AddCard(p, "Data folder", y, S(116));
+            dataDirLabel = Lbl(cData, app.S.EffectiveDataDir, S(38), Theme.Sub, fSmall, h: S(22));
+            Btn(cData, "Change directory…", S(16), S(68), S(148), () => { if (app.ChangeDataDirectory(this)) RefreshDataDir(); });
+            Btn(cData, "Open data folder", S(172), S(68), S(140), app.OpenDataFolder);
+            var clear = Btn(cData, "Clear history…", S(320), S(68), S(130), () => { app.ClearHistoryFrom(this); UpdateUsage(); });
             clear.Danger = true;
             UpdateUsage();
         }
@@ -652,30 +879,35 @@ namespace Pulp
 
         void BuildLinks()
         {
-            var p = NewPage("Link cleaner", null);
-            int y = S(46);
-            tClean = AddToggle(p, "Clean links when I copy them", y, app.S.CleanLinks);
-            Lbl(p, "Removes tracking, shortens Amazon and noon product links, unwraps redirect links.", y + S(26), Theme.Dim, fSmall, x: S(52), h: S(18));
-            y += S(56);
-            rulesMine = Btn(p, "Your rules", 0, y, S(110), () => ShowRules(false));
-            rulesBuiltIn = Btn(p, "Built-in rules", S(116), y, S(120), () => ShowRules(true));
-            Lbl(p, "Saved in link-rules.txt", y + S(8), Theme.Dim, fSmall, x: S(250), w: p.Width - S(250));
-            y += S(40);
-            if (userRulesText == null)   // a DPI rebuild keeps the unsaved edits
+            var p = NewPage("Link cleaner", null, out int y);
+
+            // Card 1: Toggle
+            var cTog = AddCard(p, "Link cleaning", y, S(94));
+            tClean = AddToggle(cTog, "Clean links when I copy them", S(38), app.S.CleanLinks);
+            Lbl(cTog, "Removes tracking, shortens Amazon and noon product links, unwraps redirect links.", S(65), Theme.Dim, fSmall, x: 68, h: S(18));
+            y += cTog.Height + S(12);
+
+            // Card 2: Rules
+            var cRules = AddCard(p, "Rules", y, S(268));
+            rulesMine = Btn(cRules, "Your rules", S(16), S(38), S(106), () => ShowRules(false));
+            rulesBuiltIn = Btn(cRules, "Built-in rules", S(128), S(38), S(116), () => ShowRules(true));
+            Lbl(cRules, "Saved in link-rules.txt", S(45), Theme.Dim, fSmall, x: 256, w: cRules.Width - S(272));
+            if (userRulesText == null)
             {
                 try { userRulesText = File.Exists(LinkCleaner.UserRulesPath) ? File.ReadAllText(LinkCleaner.UserRulesPath, Encoding.UTF8) : LinkCleaner.UserTemplate; }
                 catch { userRulesText = LinkCleaner.UserTemplate; }
             }
-            rules = Box(p, 0, y, p.Width, S(186), true, true);
+            rules = Box(cRules, S(16), S(78), cRules.Width - S(32), S(156), true, true);
             rules.Box.Text = Crlf(userRulesText);
             rules.Box.TextChanged += (o, e) => { if (!showingBuiltIn) { userRulesText = rules.Box.Text; CheckRules(); } };
-            y += S(192);
-            rulesErrors = Lbl(p, "", y, Theme.Red, fSmall, h: S(18));
-            y += S(22);
-            Lbl(p, "Try a link", y);
-            tryLink = Box(p, 0, y + S(24), p.Width, S(32));
+            rulesErrors = Lbl(cRules, "", S(240), Theme.Red, fSmall, h: S(18));
+            y += cRules.Height + S(12);
+
+            // Card 3: Try a link
+            var cTry = AddCard(p, "Try a link", y, S(124));
+            tryLink = Box(cTry, S(16), S(38), cTry.Width - S(32), S(32));
             tryLink.Box.TextChanged += (o, e) => TryLink();
-            tryResult = Lbl(p, "Paste a link to see what Pulp would do with it.", y + S(62), Theme.Dim, fSmall, h: S(40));
+            tryResult = Lbl(cTry, "Paste a link to see what Pulp would do with it.", S(76), Theme.Dim, fSmall, h: S(38));
             ShowRules(false);
         }
 
@@ -717,19 +949,23 @@ namespace Pulp
 
         void BuildIgnored()
         {
-            var p = NewPage("Ignored apps", "Pulp never records anything copied from these apps (one per line). Password managers that mark copies as private are skipped automatically as well.");
-            int y = S(80);
-            ignored = Box(p, 0, y, p.Width, S(250), true);
+            var p = NewPage("Ignored apps", "Pulp never records anything copied from these apps (one per line). Password managers that mark copies as private are skipped automatically as well.", out int y);
+
+            // Card 1: List
+            var cList = AddCard(p, "Ignored executables", y, S(286));
+            ignored = Box(cList, S(16), S(38), cList.Width - S(32), S(232), true);
             ignored.Box.Text = string.Join("\r\n", app.S.IgnoreApps);
-            y += S(262);
-            Lbl(p, "Add an app that's running now", y);
+            y += cList.Height + S(12);
+
+            // Card 2: Add running app
+            var cAdd = AddCard(p, "Add an app that's running now", y, S(86));
             runningApps = new CrispCombo
             {
                 DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat, BackColor = Theme.Field, ForeColor = Theme.Text,
-                Font = fBody, Location = new Point(0, y + S(26)), Width = S(300), IntegralHeight = false, MaxDropDownItems = 14,
+                Font = fBody, Location = new Point(S(16), S(40)), Width = S(310), IntegralHeight = false, MaxDropDownItems = 14,
             };
-            p.Controls.Add(runningApps);
-            Btn(p, "Add", S(310), y + S(25), S(80), () =>
+            cAdd.Controls.Add(runningApps);
+            Btn(cAdd, "Add", S(336), S(39), S(80), () =>
             {
                 if (!(runningApps.SelectedItem is string exe)) return;
                 var list = ignored.Box.Lines.Select(x => x.Trim()).Where(x => x.Length > 0).ToList();
@@ -768,7 +1004,7 @@ namespace Pulp
             page = i;
             for (int k = 0; k < pagePanels.Count; k++) pagePanels[k].Visible = k == i;
             status.Text = "";
-            if (i == 1) UpdateUsage();
+            if (i == 1) RefreshDataDir();
             float targetY = NavItem(page).Y;
             if (!navPillInit || !Visible)
             {
@@ -797,7 +1033,8 @@ namespace Pulp
             if (showLabels)
             {
                 Theme.DrawLogo(g, new RectangleF(S(14), S(20), S(28), S(28)));
-                TextRenderer.DrawText(g, "Pulp", fLogo, new Rectangle(S(48), S(18), Math.Max(0, NavW - S(90)), S(32)), Theme.Text, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+                TextRenderer.DrawText(g, "Pulp", fLogo, new Rectangle(S(48), S(18), Math.Max(0, NavW - S(90)), S(32)), Theme.Text,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
             }
 
             // Tonic-style white glyph sidebar collapse toggle
@@ -820,7 +1057,8 @@ namespace Pulp
                 {
                     var iconR = new Rectangle(r.X + S(10), r.Y, S(24), r.Height);
                     TextRenderer.DrawText(g, pageIcons[i], fNavIcon, iconR, i == page ? Theme.AccentText : Theme.Sub, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
-                    TextRenderer.DrawText(g, pages[i], fNav, new Rectangle(r.X + S(38), r.Y, Math.Max(0, r.Width - S(42)), r.Height), fg, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+                    TextRenderer.DrawText(g, pages[i], fNav, new Rectangle(r.X + S(38), r.Y, Math.Max(0, r.Width - S(42)), r.Height), fg,
+                        TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
                 }
                 else
                 {
@@ -828,7 +1066,8 @@ namespace Pulp
                 }
             }
             if (showLabels)
-                TextRenderer.DrawText(g, "Version " + Application.ProductVersion.Split('+')[0], fSmall, new Rectangle(S(14), H - S(40), Math.Max(0, NavW - S(20)), S(20)), Theme.Dim, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+                TextRenderer.DrawText(g, "Version " + Application.ProductVersion.Split('+')[0], fSmall, new Rectangle(S(14), H - S(40), Math.Max(0, NavW - S(20)), S(20)), Theme.Dim,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
         }
 
         protected override void OnMouseMove(MouseEventArgs e)

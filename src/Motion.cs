@@ -13,13 +13,15 @@ namespace Pulp
         public float Velocity;
         public float Target;
         public float Omega;
+        public float DampingRatio;
 
-        public SpringFloat(float initial, float omega = 22f)
+        public SpringFloat(float initial, float omega = 22f, float dampingRatio = 1f)
         {
             Value = initial;
             Target = initial;
             Velocity = 0f;
             Omega = omega > 0f ? omega : 22f;
+            DampingRatio = dampingRatio > 0.05f ? dampingRatio : 1f;
         }
 
         public bool Step(float dtSeconds, float epsilon = 0.002f)
@@ -27,12 +29,27 @@ namespace Pulp
             if (dtSeconds <= 0f) return !IsSettled(epsilon);
             float dt = Math.Min(dtSeconds, 0.05f);
             float w = Omega > 0f ? Omega : 22f;
+            float zeta = DampingRatio > 0.05f ? DampingRatio : 1f;
             float x0 = Value - Target;
             float v0 = Velocity;
-            float e = (float)Math.Exp(-w * dt);
-            float c = v0 + w * x0;
-            float x = (x0 + c * dt) * e;
-            float v = (v0 - c * w * dt) * e;
+            float x, v;
+            if (zeta >= 0.999f)
+            {
+                float e = (float)Math.Exp(-w * dt);
+                float c = v0 + w * x0;
+                x = (x0 + c * dt) * e;
+                v = (v0 - c * w * dt) * e;
+            }
+            else
+            {
+                float wd = w * (float)Math.Sqrt(1f - zeta * zeta);
+                float e = (float)Math.Exp(-zeta * w * dt);
+                float cos = (float)Math.Cos(wd * dt);
+                float sin = (float)Math.Sin(wd * dt);
+                float b = (v0 + zeta * w * x0) / wd;
+                x = e * (x0 * cos + b * sin);
+                v = e * ((b * wd - zeta * w * x0) * cos - (x0 * wd + zeta * w * b) * sin);
+            }
             Value = Target + x;
             Velocity = v;
             if (Math.Abs(x) <= epsilon && Math.Abs(v) <= epsilon * 4f)
@@ -220,15 +237,16 @@ namespace Pulp
             return tr.Current;
         }
 
-        // Critically-damped spring. Calling with the same target never resets velocity or restarts the spring.
-        public static float SpringTo(object owner, string key, float target, float omega = 22f, Action<float> onUpdate = null, Action onComplete = null, float? initial = null)
+        // Spring animation (critically damped by default; optional dampingRatio < 1 for subtle bounce such as accent swatches).
+        // Calling with the same target never resets velocity or restarts the spring.
+        public static float SpringTo(object owner, string key, float target, float omega = 22f, Action<float> onUpdate = null, Action onComplete = null, float? initial = null, float dampingRatio = 1f)
         {
             var tk = new TrackKey(owner, key);
             bool existed = tracks.TryGetValue(tk, out var tr);
             if (!existed)
             {
                 float start = initial ?? target;
-                tr = new Track { Owner = owner, Key = key, IsSpring = true, Current = start, To = start, Spring = new SpringFloat(start, omega) };
+                tr = new Track { Owner = owner, Key = key, IsSpring = true, Current = start, To = start, Spring = new SpringFloat(start, omega, dampingRatio) };
                 tracks[tk] = tr;
             }
             if (onUpdate != null) tr.OnUpdate = onUpdate;
@@ -245,14 +263,18 @@ namespace Pulp
                 return tr.Current;
             }
 
-            if (tr.IsSpring && Math.Abs(tr.Spring.Target - target) < 0.0005f && Math.Abs(tr.Spring.Omega - omega) < 0.01f)
+            if (tr.IsSpring && Math.Abs(tr.Spring.Target - target) < 0.0005f && Math.Abs(tr.Spring.Omega - omega) < 0.01f && Math.Abs(tr.Spring.DampingRatio - dampingRatio) < 0.01f)
             {
                 if (onComplete != null && tr.Active) tr.OnComplete = onComplete;
                 return tr.Current;
             }
 
-            if (!tr.IsSpring) tr.Spring = new SpringFloat(tr.Current, omega);
-            else tr.Spring.Omega = omega > 0f ? omega : 22f;
+            if (!tr.IsSpring) tr.Spring = new SpringFloat(tr.Current, omega, dampingRatio);
+            else
+            {
+                tr.Spring.Omega = omega > 0f ? omega : 22f;
+                tr.Spring.DampingRatio = dampingRatio > 0.05f ? dampingRatio : 1f;
+            }
 
             tr.IsSpring = true;
             tr.To = target;

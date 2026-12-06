@@ -150,6 +150,19 @@ namespace Pulp
             Invalidate(true);
         }
 
+        public void PrepareStoreSwap()
+        {
+            preview?.Dismiss(instant: true);
+            thumbs.Trim(0, true);
+        }
+
+        public void SetStore(Store newStore)
+        {
+            thumbs.SetStore(newStore);
+            preview?.SetStore(newStore);
+            StoreChanged();
+        }
+
         public float MonitorScale => dpi;   // menus opened from this window use its monitor's scale
 
         void MakeFonts()
@@ -164,6 +177,7 @@ namespace Pulp
             fIcon = Theme.Icon(11.5f, s);
             fIconSmall = Theme.Icon(10f, s);
             fIconRow = Theme.Icon(14f, s);
+            Font = fMeta;
             ApplySearchFont();   // fonts are shared and cached: never disposed here
         }
 
@@ -1344,7 +1358,7 @@ namespace Pulp
     // exactly the box size, so scrolling only ever copies them 1:1. Nothing is ever scaled up.
     class ThumbCache
     {
-        readonly Store store;
+        Store store;
         readonly int cap;
         readonly Action repaint;
         readonly Lru small, sharp;
@@ -1411,6 +1425,12 @@ namespace Pulp
             if (b == null) { missing.Add(img); return null; }
             small.Add(img, b);
             return b;
+        }
+
+        public void SetStore(Store s)
+        {
+            Trim(0, true);
+            store = s;
         }
 
         public void Trim(int keep, bool forgetMissing = false)
