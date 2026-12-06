@@ -21,6 +21,7 @@ namespace Pulp
         public bool HideAfterPaste = false;
         public bool KeepOnTop = false;          // history window stays above other windows (missing or bad value = off)
         public bool SmoothUi = true;            // smooth animations and scrolling (default on; smoothui=1/0)
+        public bool SidebarCollapsed = false;   // settings sidebar collapsed (sidebarcollapsed=1/0)
         public int Zoom = Pulp.Zoom.Normal;     // history window zoom in percent (80-150)
         public int WinX, WinY, WinW, WinH;     // window position/size (0 = not placed yet)
         public int MaxItems = 100000;          // text/link/file items kept (pinned don't count)
@@ -55,6 +56,7 @@ namespace Pulp
                         case "hideafterpaste": s.HideAfterPaste = v == "1"; break;
                         case "keepontop": s.KeepOnTop = v == "1"; break;
                         case "smoothui": s.SmoothUi = v != "0"; break;
+                        case "sidebarcollapsed": s.SidebarCollapsed = v == "1"; break;
                         case "zoom": s.Zoom = Pulp.Zoom.Parse(v); break;
                         case "window":
                             var w = v.Split(',');
@@ -92,6 +94,7 @@ namespace Pulp
                     "hideafterpaste=" + B(HideAfterPaste),
                     "keepontop=" + B(KeepOnTop),
                     "smoothui=" + B(SmoothUi),
+                    "sidebarcollapsed=" + B(SidebarCollapsed),
                     "theme=" + Pulp.Theme.ModeName(Theme),
                     "zoom=" + Zoom,
                     "window=" + WinX + "," + WinY + "," + WinW + "," + WinH,

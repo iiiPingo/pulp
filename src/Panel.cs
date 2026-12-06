@@ -24,15 +24,22 @@ namespace Pulp
         readonly Timer searchTimer;
         readonly ThumbCache thumbs;
         readonly ToolTip tip;
+        readonly ImagePreviewPopup preview;
 
         List<Item> rows = new List<Item>();
         readonly List<int> tops = new List<int>();
         int totalH, scrollY, sel, gen;
-        // smooth scrolling: the wheel moves scrollGoal, scrollAnim eases scrollY toward it (~60 fps)
-        float scrollPos, scrollGoal, scrollFrom;
-        readonly System.Diagnostics.Stopwatch scrollClock = new System.Diagnostics.Stopwatch();
-        const double ScrollMs = 220;   // each wheel notch glides for this long, easing out
-        readonly Timer scrollAnim = new Timer { Interval = 10 };
+        // 120fps spring scrolling + auto-fading overlay scrollbar + gliding pills
+        float scrollGoal;
+        bool scrollGliding;
+        float searchFocusAlpha, menuPress;
+        float filterPillX, filterPillY, filterPillW, filterPillH;
+        bool filterPillInit;
+        float rowHoverY, rowHoverH, rowHoverAlpha;
+        bool rowHoverInit;
+        float sbAlpha, sbExpand;
+        bool menuDown;
+        readonly Timer sbHideTimer = new Timer { Interval = 700 };
         readonly Timer zoomNoteTimer = new Timer { Interval = 1600 };   // hides the footer zoom note
         int zoomWheel;          // Ctrl+wheel steps added up until one full notch
         readonly Timer touchIdle = new Timer { Interval = 150 };
@@ -56,10 +63,11 @@ namespace Pulp
         int Pad => S(16);
         int listTop = 112;      // below the filters (one line: 112 at 100%; more if they wrap)
         int ListTop => listTop;
-        int FooterH => S(36);
+        int FooterH => S(40);
         int ListH => Math.Max(S(60), Ht - ListTop - FooterH);
-        Rectangle SearchField => new Rectangle(Pad, S(14), W - Pad * 2 - S(34) - S(8), S(42));
-        Rectangle MenuButton => new Rectangle(W - Pad - S(34), S(14) + (S(42) - S(34)) / 2, S(34), S(34));
+        Rectangle SearchField => new Rectangle(Pad, S(14), W - Pad * 2 - S(36) - S(8), S(42));
+        Rectangle SearchClearRect => new Rectangle(SearchField.Right - S(30), SearchField.Y + (SearchField.Height - S(24)) / 2, S(24), S(24));
+        Rectangle MenuButton => new Rectangle(W - Pad - S(36), S(14) + (S(42) - S(36)) / 2, S(36), S(36));
         Rectangle OnTopButton => OnTopRect(W, s);
         Rectangle ListRect => new Rectangle(0, ListTop, W, ListH);
         int RowH(Item it) => it.Kind == Kind.Image ? S(104) : S(80);
@@ -99,17 +107,25 @@ namespace Pulp
             s = dpi * Zoom.Clamp(app.S.Zoom) / 100f;
             tip = Tips.Make(() => dpi);
             thumbs = new ThumbCache(app.Store, 48, () => { if (Visible) Invalidate(); });
+            preview = new ImagePreviewPopup(app.Store);
 
             search = new CrispTextBox { BorderStyle = BorderStyle.None, BackColor = Theme.Field, ForeColor = Theme.Text };
             MakeFonts();
             TextInputs.Attach(search);
             search.KeyDown += SearchKeyDown;
             search.PreviewKeyDown += (o, e) => { if (e.KeyCode == Keys.Tab) e.IsInputKey = true; };
-            search.TextChanged += (o, e) => { SyncSearchFont(); searchTimer.Stop(); searchTimer.Start(); };
+            search.TextChanged += (o, e) => { SyncSearchFont(); Invalidate(SearchField); searchTimer.Stop(); searchTimer.Start(); };
+            search.GotFocus += (o, e) => Motion.To(this, "searchFocus", 1f, 140.0, v => { searchFocusAlpha = v; if (Visible) Invalidate(Rectangle.Inflate(SearchField, S(4), S(4))); });
+            search.LostFocus += (o, e) => Motion.To(this, "searchFocus", 0f, 160.0, v => { searchFocusAlpha = v; if (Visible) Invalidate(Rectangle.Inflate(SearchField, S(4), S(4))); });
             search.HandleCreated += (o, e) => { try { Native.SendMessage(search.Handle, 0x1501, (IntPtr)1, "Search your clipboard"); } catch { } };
             Controls.Add(search);
 
-            scrollAnim.Tick += (o, e) => ScrollStep();
+            sbHideTimer.Tick += (o, e) =>
+            {
+                sbHideTimer.Stop();
+                if (!sbDrag && !sbHover)
+                    Motion.To(this, "sbAlpha", 0f, 240.0, v => { sbAlpha = v; if (Visible) Invalidate(BarZone); });
+            };
             zoomNoteTimer.Tick += (o, e) => { zoomNoteTimer.Stop(); Invalidate(new Rectangle(0, Ht - FooterH, W, FooterH)); };
             touchIdle.Tick += (o, e) => { touchIdle.Stop(); Invalidate(); };
             searchTimer = new Timer { Interval = 110 };
@@ -194,13 +210,15 @@ namespace Pulp
             float oldS = s;
             s = newS;
             MakeFonts();
-            scrollAnim.Stop();
+            SnapScroll();
+            filterPillInit = false;
             LayoutRows();
             Relayout();
             scrollY = anchor >= 0 && anchor < tops.Count ? tops[anchor] + (int)Math.Round(into * s / oldS) : 0;
-            scrollGoal = scrollPos = scrollFrom = scrollY;
+            scrollGoal = scrollY;
             ClampScroll();
             hover = null;
+            preview?.Dismiss(instant: true);
             Invalidate();
         }
 
@@ -251,8 +269,9 @@ namespace Pulp
             var f = SearchField;
             int m = S(3);   // room for Arabic glyph overhang on the edges without shifting the text origin
             search.HorizontalMargin = m;
-            int x = f.X + S(42) - m;
-            var bounds = new Rectangle(x, f.Y + (f.Height - search.PreferredHeight) / 2, Math.Max(S(20), f.Right - x - S(12) + m), search.PreferredHeight);
+            int x = f.X + S(40) - m;
+            int rightPad = search.TextLength > 0 ? S(34) : S(12);
+            var bounds = new Rectangle(x, f.Y + (f.Height - search.PreferredHeight) / 2, Math.Max(S(20), f.Right - x - rightPad + m), search.PreferredHeight);
             if (search.Bounds != bounds) search.Bounds = bounds;
             search.ApplyMargins();
         }
@@ -262,6 +281,17 @@ namespace Pulp
         {
             chips = LayoutFilters(FilterTextWidths(fChipSel), W, s);
             listTop = chips.Bottom + (int)Math.Round(12 * s);
+            if (chips != null && filter >= 0 && filter < chips.Chips.Length)
+            {
+                var cr = chips.Chips[filter];
+                if (!filterPillInit || !Visible)
+                {
+                    filterPillInit = true;
+                    filterPillX = cr.X; filterPillY = cr.Y; filterPillW = cr.Width; filterPillH = cr.Height;
+                    Motion.Snap(this, "fpx", cr.X); Motion.Snap(this, "fpy", cr.Y);
+                    Motion.Snap(this, "fpw", cr.Width); Motion.Snap(this, "fph", cr.Height);
+                }
+            }
         }
 
         public static string[] Filters => (string[])FilterNames.Clone();
@@ -357,6 +387,7 @@ namespace Pulp
         public void HidePanel(bool restore = false)
         {
             if (!Visible) return;
+            preview?.Dismiss(instant: true);
             SaveBounds();
             Hide();
             LastHidden = DateTime.Now;
@@ -376,6 +407,7 @@ namespace Pulp
         {
             base.OnDeactivate(e);
             lastDeactivated = DateTime.Now;
+            preview?.Dismiss();
         }
 
         protected override void OnFormClosing(FormClosingEventArgs e)
@@ -404,6 +436,15 @@ namespace Pulp
             f = ((f % FilterNames.Length) + FilterNames.Length) % FilterNames.Length;
             if (f == filter) return;
             filter = f;
+            preview?.Dismiss();
+            if (chips != null && filter < chips.Chips.Length)
+            {
+                var cr = chips.Chips[filter];
+                Motion.SpringTo(this, "fpx", cr.X, 24f, v => { filterPillX = v; if (Visible) Invalidate(new Rectangle(0, 0, W, ListTop)); });
+                Motion.SpringTo(this, "fpy", cr.Y, 24f, v => { filterPillY = v; if (Visible) Invalidate(new Rectangle(0, 0, W, ListTop)); });
+                Motion.SpringTo(this, "fpw", cr.Width, 24f, v => { filterPillW = v; if (Visible) Invalidate(new Rectangle(0, 0, W, ListTop)); });
+                Motion.SpringTo(this, "fph", cr.Height, 24f, v => { filterPillH = v; if (Visible) Invalidate(new Rectangle(0, 0, W, ListTop)); });
+            }
             Reload(false);
             Invalidate();
         }
@@ -411,7 +452,35 @@ namespace Pulp
         protected override void OnVisibleChanged(EventArgs e)
         {
             base.OnVisibleChanged(e);
-            if (!Visible) { thumbs.Trim(12, true); rows = new List<Item>(); tops.Clear(); }
+            if (!Visible)
+            {
+                preview?.Dismiss(instant: true);
+                sbHideTimer.Stop();
+                zoomNoteTimer.Stop();
+                touchIdle.Stop();
+                scrollGliding = false;
+                sbAlpha = 0f; sbExpand = 0f;
+                rowHoverAlpha = 0f; rowHoverInit = false;
+                Motion.CancelOwner(this);
+                thumbs.Trim(12, true);
+                rows = new List<Item>();
+                tops.Clear();
+            }
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                Motion.CancelOwner(this);
+                sbHideTimer.Dispose();
+                zoomNoteTimer.Dispose();
+                touchIdle.Dispose();
+                searchTimer.Dispose();
+                preview?.Dispose();
+                tip?.Dispose();
+            }
+            base.Dispose(disposing);
         }
 
         // a new capture or a change from elsewhere
@@ -490,28 +559,22 @@ namespace Pulp
         {
             scrollY = Math.Max(0, Math.Min(scrollY, MaxScroll));
             scrollGoal = Math.Max(0, Math.Min(scrollGoal, MaxScroll));
-            scrollPos = Math.Max(0, Math.Min(scrollPos, MaxScroll));
         }
 
         // a jump (keyboard, new search, reload): no glide
-        void SnapScroll() { scrollAnim.Stop(); scrollGoal = scrollPos = scrollY; }
-
-        // time-based: the position depends on elapsed time, not on how many timer ticks arrived,
-        // so a slow frame never turns into a jump
-        void ScrollStep()
+        void SnapScroll()
         {
-            double t = Math.Min(1, scrollClock.Elapsed.TotalMilliseconds / ScrollMs);
-            double e = 1 - Math.Pow(1 - t, 3);   // ease-out cubic
-            scrollPos = (float)(scrollFrom + (scrollGoal - scrollFrom) * e);
-            bool ended = false;
-            if (t >= 1) { scrollPos = scrollGoal; scrollAnim.Stop(); ended = true; }
-            int y = (int)Math.Round(scrollPos);
-            if (y == scrollY && !ended) return;   // (the last frame repaints thumbnails at full quality)
-            scrollY = y;
-            if (more && scrollY + ListH > totalH - S(400)) LoadMore();
-            hover = null;
-            Invalidate();
-            Update();
+            scrollGliding = false;
+            scrollGoal = scrollY;
+            Motion.Snap(this, "scrollY", scrollY);
+        }
+
+        void WakeScrollbar()
+        {
+            if (!HasBar) return;
+            Motion.To(this, "sbAlpha", 1f, 120.0, v => { sbAlpha = v; if (Visible) Invalidate(BarZone); });
+            sbHideTimer.Stop();
+            if (!sbDrag && !sbHover) sbHideTimer.Start();
         }
 
         void EnsureVisible()
@@ -530,6 +593,7 @@ namespace Pulp
         void MoveSel(int delta)
         {
             if (rows.Count == 0) return;
+            preview?.Dismiss();
             sel = Math.Max(0, Math.Min(rows.Count - 1, sel + delta));
             EnsureVisible();
             Invalidate();
@@ -560,6 +624,7 @@ namespace Pulp
                 case Keys.D4 when e.Control: case Keys.D5 when e.Control: case Keys.D6 when e.Control:
                     SetFilter(e.KeyCode - Keys.D1); break;
                 case Keys.Escape:
+                    preview?.Dismiss(instant: true);
                     if (search.Text.Length > 0) search.Clear(); else HidePanel(true);
                     break;
                 case Keys.P when e.Control: if (it != null) app.TogglePin(it); break;
@@ -612,6 +677,12 @@ namespace Pulp
             else
             {
                 g.SetClip(lr);
+                // Single subtle gliding hover pill behind non-selected hovered rows
+                if (rowHoverAlpha > 0.01f && rowHoverH > 2f)
+                {
+                    var hr = new RectangleF(S(10), rowHoverY, W - S(20), rowHoverH);
+                    Surface.FillHoverPill(g, hr, S(12), rowHoverAlpha);
+                }
                 for (int i = 0; i < rows.Count; i++)
                 {
                     int y = lr.Y + tops[i] - scrollY, h = RowH(rows[i]);
@@ -620,12 +691,13 @@ namespace Pulp
                     DrawRow(g, i, new Rectangle(S(10), y + S(2), W - S(20), h - S(4)), lr);
                 }
                 g.ResetClip();
-                if (totalH > ListH)
+                if (totalH > ListH && sbAlpha > 0.01f)
                 {
                     var t = ThumbRect();
-                    bool big = sbDrag || sbHover;   // grows a little under the mouse, like Windows 11
-                    int tw = big ? S(6) : S(3);
-                    Theme.Fill(g, new Rectangle(W - S(4) - tw, t.Y, tw, t.Height), big ? Theme.Sub : Theme.ScrollThumb, tw / 2f);
+                    float tw = S(4) + (S(7) - S(4)) * sbExpand;
+                    var baseC = sbDrag || sbHover ? Theme.Sub : Theme.ScrollThumb;
+                    int a = Math.Max(0, Math.Min(255, (int)Math.Round(sbAlpha * (sbDrag || sbHover ? 225 : 175))));
+                    Theme.Fill(g, new RectangleF(W - S(4) - tw, t.Y, tw, t.Height), Color.FromArgb(a, baseC), tw / 2f);
                 }
             }
 
@@ -636,45 +708,113 @@ namespace Pulp
                 g.FillRectangle(bg, 0, 0, W, ListTop);
                 g.FillRectangle(bg, 0, Ht - FooterH, W, FooterH);
             }
+            // Soft top fade above footer so scrolling rows glide cleanly behind it
+            int fadeH = S(14);
+            var fadeR = new Rectangle(0, Ht - FooterH - fadeH, W, fadeH);
+            if (fadeR.Height > 0 && rows.Count > 0)
+            {
+                using (var br = new LinearGradientBrush(new Point(0, fadeR.Top), new Point(0, fadeR.Bottom), Color.FromArgb(0, Theme.Bg), Theme.Bg))
+                    g.FillRectangle(br, fadeR);
+            }
+            // Ultra-subtle footer divider
+            using (var p = new Pen(Color.FromArgb(Theme.IsLight ? 20 : 18, Theme.IsLight ? 0 : 255, Theme.IsLight ? 0 : 255, Theme.IsLight ? 0 : 255), 1f))
+                g.DrawLine(p, Pad, Ht - FooterH, W - Pad, Ht - FooterH);
+
             Theme.DrawTopLine(g, W, dpi);
 
-            // search
+            // search bar: generous capsule corners, recessed depth fill, smooth fading accent focus ring
             var sf = SearchField;
-            Theme.Fill(g, sf, Theme.Field, S(10));
-            if (search.Focused) Theme.Stroke(g, sf, Theme.FocusEdge, S(10), Math.Max(1, s));
-            else Theme.Edge(g, sf, S(10), s);
-            TextRenderer.DrawText(g, Theme.GSearch, fIconSmall, new Rectangle(sf.X + S(10), sf.Y, S(24), sf.Height), Theme.Sub, C);
-            IconButton(g, Theme.GMore, MenuButton, "menu", () => app.ShowMainMenu(PointToScreen(new Point(MenuButton.Right - S(4), MenuButton.Bottom))));
-
-            // filter buttons: the picked one is an accent pill, the rest plain text (a soft fill under the mouse)
-            for (int i = 0; i < FilterNames.Length && chips != null; i++)
+            Surface.FillRecessed(g, sf, S(13), s, searchFocusAlpha);
+            TextRenderer.DrawText(g, Theme.GSearch, fIconSmall, new Rectangle(sf.X + S(10), sf.Y, S(24), sf.Height), search.Focused ? Theme.Text : Theme.Sub, C);
+            if (search.TextLength > 0)
             {
-                var cr = chips.Chips[i];
-                string key = "chip:" + i;
-                bool on = i == filter;
-                if (on) Theme.Fill(g, cr, Theme.Accent, cr.Height / 2f);
-                else if (hover == key) Theme.Fill(g, cr, Theme.ChipHover, cr.Height / 2f);
-                TextRenderer.DrawText(g, FilterNames[i], on ? fChipSel : fChip, cr, on ? Theme.Ink : hover == key ? Theme.Text : Theme.Sub, C);
-                int idx = i;
-                AddHit(cr, key, () => SetFilter(idx));
+                var cr = SearchClearRect;
+                bool chov = hover == "search:clear";
+                if (chov) Surface.FillHoverPill(g, cr, cr.Height / 2f, 1.4f);
+                DrawClearGlyph(g, cr, chov ? Theme.Text : Theme.Sub);
+                AddHit(cr, "search:clear", () => { search.Clear(); search.Focus(); });
             }
 
-            // Keep on top: off = dim icon, no fill; on = accent fill with a dark icon
+            // rounded ... menu button with subtle hover halo and tactile spring press
+            var mb = MenuButton;
+            float pressInset = menuPress * S(1.4f);
+            var mbDraw = new RectangleF(mb.X + pressInset, mb.Y + pressInset, mb.Width - pressInset * 2f, mb.Height - pressInset * 2f);
+            if (hover == "menu" || menuDown)
+            {
+                Surface.FillHoverPill(g, mbDraw, S(11), menuDown ? 1.5f : 1.15f);
+                Surface.DrawSpecularRim(g, mbDraw, S(11), s, Theme.HoverRimTop, Theme.HoverRimBot);
+            }
+            TextRenderer.DrawText(g, Theme.GMore, fIcon, Rectangle.Round(mbDraw), hover == "menu" || menuDown ? Theme.Text : Theme.Sub, C);
+            AddHit(mb, "menu", () => app.ShowMainMenu(PointToScreen(new Point(MenuButton.Right - S(4), MenuButton.Bottom))));
+
+            // filter buttons: spring-gliding active accent pill + soft translucent hover pills on inactive tabs
+            if (chips != null && filter >= 0 && filter < chips.Chips.Length)
+            {
+                var activeTarget = chips.Chips[filter];
+                if (!filterPillInit)
+                {
+                    filterPillInit = true;
+                    filterPillX = activeTarget.X; filterPillY = activeTarget.Y;
+                    filterPillW = activeTarget.Width; filterPillH = activeTarget.Height;
+                }
+                else if (Math.Abs(filterPillX - activeTarget.X) > 0.5f || Math.Abs(filterPillY - activeTarget.Y) > 0.5f || Math.Abs(filterPillW - activeTarget.Width) > 0.5f)
+                {
+                    Motion.SpringTo(this, "fpx", activeTarget.X, 24f, v => { filterPillX = v; if (Visible) Invalidate(new Rectangle(0, 0, W, ListTop)); });
+                    Motion.SpringTo(this, "fpy", activeTarget.Y, 24f, v => { filterPillY = v; if (Visible) Invalidate(new Rectangle(0, 0, W, ListTop)); });
+                    Motion.SpringTo(this, "fpw", activeTarget.Width, 24f, v => { filterPillW = v; if (Visible) Invalidate(new Rectangle(0, 0, W, ListTop)); });
+                    Motion.SpringTo(this, "fph", activeTarget.Height, 24f, v => { filterPillH = v; if (Visible) Invalidate(new Rectangle(0, 0, W, ListTop)); });
+                }
+
+                // Inactive hover pills first
+                for (int i = 0; i < FilterNames.Length; i++)
+                {
+                    string key = "chip:" + i;
+                    if (i != filter && hover == key)
+                        Surface.FillHoverPill(g, chips.Chips[i], chips.Chips[i].Height / 2f, 1.15f);
+                }
+
+                // Gliding active accent pill
+                var pillR = new RectangleF(filterPillX, filterPillY, Math.Max(4f, filterPillW), Math.Max(4f, filterPillH));
+                Surface.FillAccentPill(g, pillR, pillR.Height / 2f, s);
+
+                // Labels & hit rects
+                for (int i = 0; i < FilterNames.Length; i++)
+                {
+                    var cr = chips.Chips[i];
+                    string key = "chip:" + i;
+                    bool on = i == filter;
+                    TextRenderer.DrawText(g, FilterNames[i], on ? fChipSel : fChip, cr, on ? Theme.Ink : hover == key ? Theme.Text : Theme.Sub, C);
+                    int idx = i;
+                    AddHit(cr, key, () => SetFilter(idx));
+                }
+            }
+
+            // Keep on top: off = dim icon, subtle hover pill; on = luminous accent pill with dark icon
             var ob = OnTopButton;
             bool top = app.S.KeepOnTop;
-            if (top) Theme.Fill(g, ob, hover == "ontop" ? Theme.AccentHover : Theme.Accent, S(8));
-            else if (hover == "ontop") Theme.Fill(g, ob, Theme.ChipHover, S(8));
+            if (top) Surface.FillAccentPill(g, ob, S(9), s, hover == "ontop");
+            else if (hover == "ontop") Surface.FillHoverPill(g, ob, S(9), 1.15f);
             float ib = S(16);
             Theme.DrawOnTopIcon(g, new RectangleF(ob.X + (ob.Width - ib) / 2f, ob.Y + (ob.Height - ib) / 2f, ib, ib),
                 top ? Theme.Ink : hover == "ontop" ? Theme.Text : Theme.Sub, s);
             AddHit(ob, "ontop", () => app.SetKeepOnTop(!app.S.KeepOnTop));
 
-            // footer (no divider line)
-            var fr = new Rectangle(Pad + S(5), Ht - FooterH, W - Pad * 2 - S(10), FooterH);
+            // footer
+            var fr = new Rectangle(Pad + S(5), Ht - FooterH + S(2), W - Pad * 2 - S(10), FooterH - S(4));
             string left = app.S.Paused ? "Paused · not recording" : Filtering ? rows.Count + (more ? "+" : "") + " found" : count.ToString("N0") + (count == 1 ? " item" : " items");
             bool zoomNote = DateTime.UtcNow.Ticks < zoomNoteUntil;
             if (zoomNote) left = "Zoom " + app.S.Zoom + "%" + (app.S.Zoom == Zoom.Normal ? "" : "  ·  Ctrl+0 to reset");
             TextRenderer.DrawText(g, left, fMeta, fr, zoomNote || app.S.Paused ? Theme.AccentText : Theme.Sub, L);
+        }
+
+        void DrawClearGlyph(Graphics g, Rectangle r, Color c)
+        {
+            float cx = r.X + r.Width / 2f, cy = r.Y + r.Height / 2f, d = S(4);
+            using (var pen = new Pen(c, Math.Max(1.3f, 1.5f * s)) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+            {
+                g.DrawLine(pen, cx - d, cy - d, cx + d, cy + d);
+                g.DrawLine(pen, cx + d, cy - d, cx - d, cy + d);
+            }
         }
 
         string TargetName()
@@ -694,16 +834,16 @@ namespace Pulp
             string rowKey = "row:" + it.Id, actPrefix = "act:" + it.Id + ":";
             bool hov = hover == rowKey || (hover != null && hover.StartsWith(actPrefix, StringComparison.Ordinal));
 
-            if (selected) { Theme.Fill(g, r, Theme.Card, S(12)); Theme.Edge(g, r, S(12), s); }
-            else if (hov) Theme.Fill(g, r, Theme.CardSoft, S(12));
-            if (selected) Theme.Fill(g, new Rectangle(r.X + S(5), r.Y + S(13), S(3), r.Height - S(26)), Theme.Accent, S(1.5f));
+            if (selected) Surface.FillCard(g, r, S(12), s, selected: true);
+            if (selected) Theme.Fill(g, new RectangleF(r.X + S(5), r.Y + S(13), S(3.5f), r.Height - S(26)), Theme.Accent, S(1.75f));
             AddHit(Rectangle.Intersect(r, clip), rowKey, () => app.Use(it, false, false, Target), pt => app.ShowRowMenu(it, PointToScreen(pt)), it);
 
             int x = r.X + S(16);
             if (it.Kind == Kind.Image)
             {
-                var tb = new Rectangle(x, r.Y + S(6), S(126), r.Height - S(12));
-                DrawThumb(g, it, tb);
+                int lift = hov ? S(1) : 0;
+                var tb = new Rectangle(x, r.Y + S(6) - lift, S(126), r.Height - S(12));
+                DrawThumb(g, it, tb, hov);
                 x = tb.Right + S(17);
             }
             else
@@ -766,38 +906,48 @@ namespace Pulp
             MixedText.Draw(g, meta, Weight.Medium, MetaPt, s, mr, Theme.Sub);
         }
 
-        void DrawThumb(Graphics g, Item it, Rectangle box)
+        void DrawThumb(Graphics g, Item it, Rectangle box, bool hovered)
         {
-            Theme.Fill(g, box, Theme.ThumbBg, S(8));
-            Theme.Edge(g, box, S(8), s);
-            var inner = Rectangle.Inflate(box, -S(4), -S(4));
+            float rad = S(9);
+            var inner = Rectangle.Inflate(box, -S(3), -S(3));
             // the size the picture should have here: fitted in the box, never bigger than the picture itself
             int ow = it.W > 0 ? it.W : inner.Width, oh = it.H > 0 ? it.H : inner.Height;
             double k = Math.Min(1.0, Math.Min((double)inner.Width / ow, (double)inner.Height / oh));
             var want = new Size(Math.Max(1, (int)Math.Round(ow * k)), Math.Max(1, (int)Math.Round(oh * k)));
             var bmp = thumbs.Get(it.Img, want, it.W, it.H);
-            if (bmp == null)
-            {
-                TextRenderer.DrawText(g, Theme.GImage, fIcon, box, Theme.Sub, C);
-                return;
-            }
-            // drawn at the wanted size or smaller: a small saved thumbnail is never stretched up
-            // (a sharp copy from the full image is made in the background when the box needs more pixels)
-            double kb = Math.Min(1.0, Math.Min((double)want.Width / bmp.Width, (double)want.Height / bmp.Height));
-            int w = Math.Max(1, (int)Math.Round(bmp.Width * kb)), h = Math.Max(1, (int)Math.Round(bmp.Height * kb));
-            var dr = new Rectangle(inner.X + (inner.Width - w) / 2, inner.Y + (inner.Height - h) / 2, w, h);
+
             var state = g.Save();
-            using (var path = Theme.Round(inner, S(5)))
+            using (var path = Theme.Round(box, rad))
             {
                 g.SetClip(path, CombineMode.Intersect);
-                bool exact = w == bmp.Width && h == bmp.Height;
-                // full quality at rest; a cheaper filter while gliding keeps every frame on time
-                bool gliding = scrollAnim.Enabled || touchIdle.Enabled;
-                g.InterpolationMode = exact ? InterpolationMode.NearestNeighbor : gliding ? InterpolationMode.Bilinear : InterpolationMode.HighQualityBicubic;
-                g.PixelOffsetMode = exact || gliding ? PixelOffsetMode.HighSpeed : PixelOffsetMode.HighQuality;
-                g.DrawImage(bmp, dr, 0, 0, bmp.Width, bmp.Height, GraphicsUnit.Pixel);
+                Theme.Fill(g, box, Theme.ThumbBg, rad);
+                if (bmp == null)
+                {
+                    TextRenderer.DrawText(g, Theme.GImage, fIcon, box, Theme.Sub, C);
+                }
+                else
+                {
+                    double kb = Math.Min(1.0, Math.Min((double)want.Width / bmp.Width, (double)want.Height / bmp.Height));
+                    int w = Math.Max(1, (int)Math.Round(bmp.Width * kb)), h = Math.Max(1, (int)Math.Round(bmp.Height * kb));
+                    var dr = new Rectangle(inner.X + (inner.Width - w) / 2, inner.Y + (inner.Height - h) / 2, w, h);
+                    using (var innerClip = Theme.Round(dr, S(5)))
+                    {
+                        g.SetClip(innerClip, CombineMode.Intersect);
+                        Surface.DrawCheckerboard(g, dr, S(6));
+                        bool exact = w == bmp.Width && h == bmp.Height;
+                        bool gliding = scrollGliding || touchIdle.Enabled;
+                        g.InterpolationMode = exact ? InterpolationMode.NearestNeighbor : gliding ? InterpolationMode.Bilinear : InterpolationMode.HighQualityBicubic;
+                        g.PixelOffsetMode = exact || gliding ? PixelOffsetMode.HighSpeed : PixelOffsetMode.HighQuality;
+                        g.DrawImage(bmp, dr, 0, 0, bmp.Width, bmp.Height, GraphicsUnit.Pixel);
+                    }
+                }
             }
             g.Restore(state);
+
+            // Gentle rim brighten on hover so the user feels it is previewable
+            Color topRim = hovered ? Color.FromArgb(Theme.IsLight ? 95 : 100, Theme.Accent) : Theme.FieldRimTop;
+            Color botRim = hovered ? Color.FromArgb(Theme.IsLight ? 45 : 40, Theme.Accent) : Theme.FieldRimBot;
+            Surface.DrawSpecularRim(g, box, rad, s, topRim, botRim);
         }
 
         static string Collapse(string s, int max = 160)
@@ -916,10 +1066,12 @@ namespace Pulp
             int trackH = ListH - S(8), room = Math.Max(1, trackH - t.Height);
             float f = Math.Max(0, Math.Min(1, (mouseY - sbGrab - ListTop - S(4)) / (float)room));
             int y = (int)Math.Round(f * MaxScroll);
-            scrollAnim.Stop();
-            scrollGoal = scrollPos = scrollFrom = y;
+            SnapScroll();
+            scrollGoal = y;
             if (y == scrollY) return;
             scrollY = y;
+            WakeScrollbar();
+            preview?.Dismiss();
             if (more && scrollY + ListH > totalH - S(400)) LoadMore();
             hover = null;
             touchIdle.Stop(); touchIdle.Start();
@@ -931,6 +1083,7 @@ namespace Pulp
         protected override void OnMouseDown(MouseEventArgs e)
         {
             base.OnMouseDown(e);
+            preview?.Dismiss();
             downItem = null;
             if (e.Button != MouseButtons.Left) return;
             if (HasBar && BarZone.Contains(e.Location))
@@ -939,11 +1092,48 @@ namespace Pulp
                 sbGrab = t.Contains(e.Location) ? e.Y - t.Y : t.Height / 2;   // track click: centre the thumb there
                 sbDrag = true;
                 Capture = true;
+                WakeScrollbar();
+                Motion.SpringTo(this, "sbExpand", 1f, 26f, v => { sbExpand = v; if (Visible) Invalidate(BarZone); });
                 BarTo(e.Y);
                 return;
             }
             var h = FindHit(e.Location);
+            if (h != null && h.Key == "menu")
+            {
+                menuDown = true;
+                Motion.SpringTo(this, "menuPress", 1f, 32f, v => { menuPress = v; if (Visible) Invalidate(MenuButton); });
+                return;
+            }
             if (h != null && h.Key.StartsWith("row:", StringComparison.Ordinal)) { downItem = h.Row; downPt = e.Location; }
+        }
+
+        void UpdateRowHoverPill(Hit h)
+        {
+            if (h?.Row != null)
+            {
+                int idx = rows.IndexOf(h.Row);
+                if (idx >= 0 && idx != sel)
+                {
+                    float y = ListRect.Y + tops[idx] - scrollY + S(2);
+                    float hh = RowH(rows[idx]) - S(4);
+                    if (!rowHoverInit)
+                    {
+                        rowHoverInit = true;
+                        rowHoverY = y; rowHoverH = hh;
+                        Motion.Snap(this, "rowHY", y);
+                        Motion.Snap(this, "rowHH", hh);
+                    }
+                    else
+                    {
+                        Motion.SpringTo(this, "rowHY", y, 26f, v => { rowHoverY = v; if (Visible) Invalidate(ListRect); });
+                        Motion.SpringTo(this, "rowHH", hh, 26f, v => { rowHoverH = v; if (Visible) Invalidate(ListRect); });
+                    }
+                    Motion.To(this, "rowHA", 1f, 110.0, v => { rowHoverAlpha = v; if (Visible) Invalidate(ListRect); });
+                    return;
+                }
+            }
+            if (rowHoverAlpha > 0.01f || rowHoverInit)
+                Motion.To(this, "rowHA", 0f, 120.0, v => { rowHoverAlpha = v; if (Visible) Invalidate(ListRect); }, () => { rowHoverInit = false; });
         }
 
         protected override void OnMouseMove(MouseEventArgs e)
@@ -951,8 +1141,20 @@ namespace Pulp
             base.OnMouseMove(e);
             if (sbDrag) { BarTo(e.Y); return; }
             bool onBar = HasBar && BarZone.Contains(e.Location);
-            if (onBar != sbHover) { sbHover = onBar; Invalidate(); }
-            if (onBar) { if (hover != null) { hover = null; Invalidate(); } Cursor = Cursors.Default; return; }
+            if (onBar != sbHover)
+            {
+                sbHover = onBar;
+                if (sbHover) WakeScrollbar();
+                else sbHideTimer.Start();
+                Motion.SpringTo(this, "sbExpand", sbHover ? 1f : 0f, 26f, v => { sbExpand = v; if (Visible) Invalidate(BarZone); });
+                Invalidate(BarZone);
+            }
+            if (onBar)
+            {
+                if (hover != null) { hover = null; UpdateRowHoverPill(null); preview?.Dismiss(); Invalidate(); }
+                Cursor = Cursors.Default;
+                return;
+            }
             if (e.Button == MouseButtons.Left && downItem != null)
             {
                 var ds = SystemInformation.DragSize;
@@ -969,6 +1171,20 @@ namespace Pulp
             if (k != hover)
             {
                 hover = k;
+                UpdateRowHoverPill(h);
+                if (h?.Row != null && h.Row.Kind == Kind.Image && (k.StartsWith("row:", StringComparison.Ordinal) || k.StartsWith("act:", StringComparison.Ordinal)))
+                {
+                    int idx = rows.IndexOf(h.Row);
+                    if (idx >= 0)
+                    {
+                        var rowRect = new Rectangle(S(10), ListRect.Y + tops[idx] - scrollY + S(2), W - S(20), RowH(rows[idx]) - S(4));
+                        preview?.HoverImage(h.Row, RectangleToScreen(rowRect), Bounds, dpi);
+                    }
+                }
+                else
+                {
+                    preview?.Dismiss();
+                }
                 Invalidate();
                 string label = k == "ontop" ? (app.S.KeepOnTop ? "Stop keeping on top" : "Keep on top") : TipFor(k, h?.Row);
                 if (label != tip.GetToolTip(this)) tip.SetToolTip(this, label);
@@ -979,18 +1195,40 @@ namespace Pulp
         protected override void OnMouseLeave(EventArgs e)
         {
             base.OnMouseLeave(e);
-            if (sbHover && !sbDrag) { sbHover = false; Invalidate(); }
-            if (hover != null) { hover = null; Invalidate(); }
+            preview?.Dismiss();
+            if (menuDown)
+            {
+                menuDown = false;
+                Motion.SpringTo(this, "menuPress", 0f, 32f, v => { menuPress = v; if (Visible) Invalidate(MenuButton); });
+            }
+            if (sbHover && !sbDrag)
+            {
+                sbHover = false;
+                sbHideTimer.Start();
+                Motion.SpringTo(this, "sbExpand", 0f, 26f, v => { sbExpand = v; if (Visible) Invalidate(BarZone); });
+                Invalidate(BarZone);
+            }
+            if (hover != null) { hover = null; UpdateRowHoverPill(null); Invalidate(); }
         }
 
         protected override void OnMouseUp(MouseEventArgs e)
         {
             base.OnMouseUp(e);
+            if (menuDown)
+            {
+                menuDown = false;
+                Motion.SpringTo(this, "menuPress", 0f, 32f, v => { menuPress = v; if (Visible) Invalidate(MenuButton); });
+            }
             if (sbDrag)
             {
                 sbDrag = false;
                 Capture = false;
                 sbHover = HasBar && BarZone.Contains(e.Location);
+                if (!sbHover)
+                {
+                    sbHideTimer.Start();
+                    Motion.SpringTo(this, "sbExpand", 0f, 26f, v => { sbExpand = v; if (Visible) Invalidate(BarZone); });
+                }
                 Invalidate();
                 if (Visible && !SuppressHide) search.Focus();
                 return;
@@ -1017,6 +1255,7 @@ namespace Pulp
         protected override void OnMouseWheel(MouseEventArgs e)
         {
             base.OnMouseWheel(e);
+            preview?.Dismiss();
             if ((ModifierKeys & Keys.Control) != 0)
             {
                 // Ctrl + wheel zooms; a touchpad pinch/scroll sends small steps, so add them up
@@ -1024,37 +1263,50 @@ namespace Pulp
                 if (Math.Abs(zoomWheel) >= 120) { SetZoom(Zoom.Step(app.S.Zoom, zoomWheel)); zoomWheel = 0; }
                 return;
             }
+            WakeScrollbar();
             // the real delta: a touchpad sends small steps and scrolls by the pixel
-            if (!scrollAnim.Enabled) scrollPos = scrollY;
+            if (!scrollGliding) scrollGoal = scrollY;
             float goal = Math.Max(0, Math.Min(MaxScroll, scrollGoal - e.Delta * S(64) * 3 / 120f));
-            if (Math.Abs(e.Delta) < 120)
+            if (Math.Abs(e.Delta) < 120 || !Motion.EffectiveEnabled)
             {
-                // touchpad: many tiny steps that already arrive smoothly; follow the fingers 1:1,
-                // a glide on top only makes it lag behind
-                scrollAnim.Stop();
-                scrollGoal = scrollPos = goal;
-                scrollFrom = goal;
+                // touchpad (1:1 finger tracking) or Smooth UI off (instant snap)
+                scrollGliding = false;
+                scrollGoal = goal;
+                Motion.Snap(this, "scrollY", goal);
                 int y = (int)Math.Round(goal);
                 if (y == scrollY) return;
                 scrollY = y;
                 if (more && scrollY + ListH > totalH - S(400)) LoadMore();
                 hover = null;
+                UpdateRowHoverPill(null);
                 Invalidate();
                 Update();
                 touchIdle.Stop(); touchIdle.Start();   // repaint thumbnails at full quality once the fingers stop
                 return;
             }
-            scrollFrom = scrollPos;   // retarget from wherever the glide is right now
             scrollGoal = goal;
-            scrollClock.Restart();
-            ScrollStep();
-            scrollAnim.Start();
+            scrollGliding = true;
+            Motion.SpringTo(this, "scrollY", scrollGoal, 22f, v =>
+            {
+                int y = Math.Max(0, Math.Min(MaxScroll, (int)Math.Round(v)));
+                if (y == scrollY) return;
+                scrollY = y;
+                if (more && scrollY + ListH > totalH - S(400)) LoadMore();
+                hover = null;
+                UpdateRowHoverPill(null);
+                if (Visible) Invalidate();
+            }, () =>
+            {
+                scrollGliding = false;
+                if (Visible) Invalidate();   // final crisp thumbnail pass at rest
+            }, initial: scrollY);
         }
 
         static string TipFor(string key, Item row)
         {
             if (key == null) return null;
             if (key == "menu") return "Menu";
+            if (key == "search:clear") return "Clear search";
             if (key == "ontop") return null;   // set by the caller: depends on the setting
             if (key.StartsWith("chip:", StringComparison.Ordinal)) return "Ctrl+" + (int.Parse(key.Substring(5)) + 1) + "  (Tab cycles)";
             int i = key.LastIndexOf(':');
@@ -1072,6 +1324,7 @@ namespace Pulp
 
         void StartDrag(Item it)
         {
+            preview?.Dismiss(instant: true);
             DataObject data;
             try { data = app.DragData(it); }
             catch (Exception ex) { Log.Crash(ex); return; }

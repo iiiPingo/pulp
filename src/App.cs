@@ -132,7 +132,7 @@ namespace Pulp
         SettingsForm settingsForm;
 
         readonly NotifyIcon tray;
-        readonly ContextMenuStrip menu;
+        readonly PulpContextMenu menu;
         readonly MsgWindow msg;
         readonly Worker worker = new Worker();
         readonly SynchronizationContext ui;
@@ -159,7 +159,7 @@ namespace Pulp
             try { AppIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { AppIcon = SystemIcons.Application; }
 
             Panel = new PulpPanel(this);
-            menu = new ContextMenuStrip { Renderer = new DarkRenderer(), Font = MenuFont(Dpi.Primary), ShowImageMargin = true };
+            menu = new PulpContextMenu { Font = MenuFont(Dpi.Primary), ShowImageMargin = true };
             menu.Opening += (o, e) =>
             {
                 // opened from the tray or from the window: text sized for the monitor it opens on
@@ -715,7 +715,7 @@ namespace Pulp
 
         ToolStripMenuItem Mi(string text, Action click, bool check = false, bool isChecked = false, string keys = null)
         {
-            var it = new ToolStripMenuItem(text) { ForeColor = Theme.Text, Checked = check && isChecked };
+            var it = new ToolStripMenuItem(text) { ForeColor = Theme.Text, Checked = check && isChecked, Padding = new Padding(4, 4, 4, 4) };
             if (keys != null) it.ShortcutKeyDisplayString = keys;
             if (click != null) it.Click += (o, e) => { try { click(); } catch (Exception ex) { Log.Crash(ex); } };
             return it;
@@ -749,7 +749,7 @@ namespace Pulp
 
         public void ShowRowMenu(Item it, Point screen)
         {
-            var m = new ContextMenuStrip { Renderer = new DarkRenderer(), Font = MenuFont(Panel.MonitorScale), ShowImageMargin = false };
+            var m = new PulpContextMenu { Font = MenuFont(Panel.MonitorScale), ShowImageMargin = false };
             bool canPaste = S.PasteOnEnter && ValidTarget(Panel.Target);
             IntPtr target = Panel.Target;
             if (canPaste) m.Items.Add(Mi("Paste", () => Use(it, false, false, target), keys: "Enter"));

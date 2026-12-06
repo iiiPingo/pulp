@@ -38,6 +38,7 @@ namespace Pulp
     {
         public readonly TextBox Box;
         readonly float s;
+        float focusAlpha;
         public DarkBox(float scale, bool multiline = false, bool mono = false)
         {
             s = scale;
@@ -53,8 +54,8 @@ namespace Pulp
             };
             if (multiline) Ux.DarkScrollbars(Box);
             TextInputs.Attach(Box);
-            Box.GotFocus += (o, e) => Invalidate();
-            Box.LostFocus += (o, e) => Invalidate();
+            Box.GotFocus += (o, e) => Motion.To(this, "focus", 1f, 140.0, v => { focusAlpha = v; if (!IsDisposed) Invalidate(); });
+            Box.LostFocus += (o, e) => Motion.To(this, "focus", 0f, 160.0, v => { focusAlpha = v; if (!IsDisposed) Invalidate(); });
             Controls.Add(Box);
         }
         int S(float v) => (int)Math.Round(v * s);
@@ -62,16 +63,17 @@ namespace Pulp
         {
             Theme.Crisp(e.Graphics);
             e.Graphics.Clear(Theme.Bg);
-            var r = new Rectangle(0, 0, Width - 1, Height - 1);
-            Theme.Fill(e.Graphics, r, Box.ReadOnly && Box.Multiline ? Theme.FieldReadOnly : Theme.Field, S(6));
-            Theme.Stroke(e.Graphics, r, Box.Focused ? Theme.Accent : Theme.Border, S(6), Math.Max(1, s));
+            var r = new RectangleF(0, 0, Width, Height);
+            Surface.FillRecessed(e.Graphics, r, S(8), s, focusAlpha, Box.ReadOnly && Box.Multiline);
         }
         protected override void OnClick(EventArgs e) { base.OnClick(e); Box.Focus(); }
+        protected override void Dispose(bool disposing) { if (disposing) Motion.CancelOwner(this); base.Dispose(disposing); }
     }
 
     class Toggle : Control
     {
         bool on;
+        float anim;
         readonly float s;
         public event Action Changed;
         public Toggle(string text, float scale)
@@ -86,7 +88,23 @@ namespace Pulp
             Height = S(28);
         }
         int S(float v) => (int)Math.Round(v * s);
-        public bool On { get => on; set { if (on != value) { on = value; Invalidate(); } } }
+        public bool On
+        {
+            get => on;
+            set
+            {
+                if (on == value) return;
+                on = value;
+                if (IsHandleCreated && Visible)
+                    Motion.SpringTo(this, "knob", on ? 1f : 0f, 26f, v => { anim = v; if (!IsDisposed) Invalidate(); }, initial: anim);
+                else
+                {
+                    anim = on ? 1f : 0f;
+                    Motion.Snap(this, "knob", anim);
+                    Invalidate();
+                }
+            }
+        }
         protected override void OnClick(EventArgs e) { base.OnClick(e); Focus(); On = !On; Changed?.Invoke(); }
         protected override void OnKeyDown(KeyEventArgs e)
         {
@@ -95,18 +113,37 @@ namespace Pulp
         }
         protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Invalidate(); }
         protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Invalidate(); }
+        protected override void Dispose(bool disposing) { if (disposing) Motion.CancelOwner(this); base.Dispose(disposing); }
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics;
             Theme.Crisp(g);
             g.Clear(BackColor);
+            float t = Math.Max(0f, Math.Min(1f, anim));
             var pill = new RectangleF(S(1), (Height - S(20)) / 2f, S(40), S(20));
-            if (on) Theme.Fill(g, pill, Enabled ? Theme.Accent : Theme.Dim, pill.Height / 2);
-            else Theme.Stroke(g, pill, Focused ? Theme.Text : Theme.Sub, pill.Height / 2, Math.Max(1, s));
-            float d = on ? S(14) : S(12);
-            float kx = on ? pill.Right - S(3) - d : pill.X + S(4);
-            using (var b = new SolidBrush(on ? Theme.KnobOn : Theme.Sub))
-                g.FillEllipse(b, kx, pill.Y + (pill.Height - d) / 2, d, d);
+            if (t > 0.01f)
+            {
+                if (Enabled) Surface.FillAccentPill(g, pill, pill.Height / 2f, s);
+                else Theme.Fill(g, pill, Theme.Dim, pill.Height / 2f);
+                if (t < 0.99f)
+                {
+                    int offA = (int)Math.Round((1f - t) * 255);
+                    Theme.Fill(g, pill, Color.FromArgb(offA, Theme.Field), pill.Height / 2f);
+                    Theme.Stroke(g, pill, Color.FromArgb(offA, Focused ? Theme.Text : Theme.Sub), pill.Height / 2f, Math.Max(1, s));
+                }
+            }
+            else
+            {
+                Surface.FillRecessed(g, pill, pill.Height / 2f, s, Focused ? 0.6f : 0f);
+                Theme.Stroke(g, new RectangleF(pill.X + 0.5f, pill.Y + 0.5f, pill.Width - 1f, pill.Height - 1f), Focused ? Theme.Text : Theme.Sub, pill.Height / 2f, Math.Max(1, s));
+            }
+            float d = S(12) + (S(14) - S(12)) * t;
+            float kxOff = pill.X + S(4);
+            float kxOn = pill.Right - S(3) - d;
+            float kx = kxOff + (kxOn - kxOff) * t;
+            Color knobC = Theme.Mix(Theme.Sub, Theme.KnobOn, t);
+            using (var b = new SolidBrush(knobC))
+                g.FillEllipse(b, kx, pill.Y + (pill.Height - d) / 2f, d, d);
             TextRenderer.DrawText(g, Text, Font, new Rectangle(S(52), 0, Width - S(52), Height), Enabled ? ForeColor : Theme.Dim,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
         }
@@ -141,26 +178,40 @@ namespace Pulp
             var g = e.Graphics;
             Theme.Crisp(g);
             g.Clear(BackColor);
-            var r = new Rectangle(0, 0, Width - 1, Height - 1);
-            Color bg, fg;
-            if (Primary) { bg = hover ? Theme.AccentHover : Theme.Accent; fg = Theme.Ink; }
-            else if (Selected) { bg = Theme.CardHover; fg = Theme.Text; }
-            else { bg = down ? Theme.CardHover : hover ? Theme.CardHi : Theme.Card; fg = Danger ? Theme.DangerText : Theme.Text; }
-            Theme.Fill(g, r, bg, S(6));
-            if (Focused && !Primary) Theme.Stroke(g, r, Theme.Sub, S(6), Math.Max(1, s));
-            else if (!Primary) Theme.Edge(g, new Rectangle(0, 0, Width, Height), S(6), s);
-            // OLED / Light: the picked one of a pair (Your rules / Built-in rules) gets the accent mark, like the theme picker
-            if (Selected && Theme.Hairline != Color.Empty)
+            var r = new RectangleF(0, 0, Width, Height);
+            float rad = S(8);
+            Color fg;
+            if (Primary)
+            {
+                Surface.FillAccentPill(g, r, rad, s, hover && !down);
+                fg = Theme.Ink;
+            }
+            else if (Selected)
+            {
+                Surface.FillCard(g, r, rad, s, selected: true);
+                fg = Theme.Text;
+            }
+            else
+            {
+                Surface.FillCard(g, r, rad, s, selected: false, hovered: hover || down);
+                if (down) Surface.FillHoverPill(g, r, rad, 1.3f);
+                fg = Danger ? Theme.DangerText : Theme.Text;
+            }
+            if (Focused && !Primary)
+                Theme.Stroke(g, new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f), Theme.Accent, rad, Math.Max(1, s));
+            if (Selected)
                 Theme.Fill(g, new RectangleF(Width / 2f - S(8), Height - S(5), S(16), S(2.5f)), Theme.Accent, S(1.25f));
-            TextRenderer.DrawText(g, Text, Font, r, fg, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
+            TextRenderer.DrawText(g, Text, Font, new Rectangle(0, 0, Width, Height), fg, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
         }
     }
 
-    // a row of choices, one picked (Theme: Dark / OLED / Light), like Minibar's
+    // a row of choices, one picked (Theme: Dark / OLED / Light), with spring-gliding active pill
     class Segmented : Control
     {
         public readonly string[] Items;
         int index, hover = -1;
+        float pillX;
+        bool pillInit;
         readonly float s;
         public event Action<int> Picked;
         public Segmented(float scale, params string[] items)
@@ -175,7 +226,26 @@ namespace Pulp
             Size = new Size(S(96) * items.Length + S(8), S(36));
         }
         int S(float v) => (int)Math.Round(v * s);
-        public int Index { get => index; set { value = Math.Max(0, Math.Min(Items.Length - 1, value)); if (index != value) { index = value; Invalidate(); } } }
+        public int Index
+        {
+            get => index;
+            set
+            {
+                value = Math.Max(0, Math.Min(Items.Length - 1, value));
+                if (index == value && pillInit) return;
+                index = value;
+                var target = Cell(index).X;
+                if (pillInit && IsHandleCreated && Visible)
+                    Motion.SpringTo(this, "pillX", target, 24f, v => { pillX = v; if (!IsDisposed) Invalidate(); }, initial: pillX);
+                else
+                {
+                    pillInit = true;
+                    pillX = target;
+                    Motion.Snap(this, "pillX", pillX);
+                    Invalidate();
+                }
+            }
+        }
         Rectangle Cell(int i)
         {
             int w = (Width - S(8)) / Items.Length;
@@ -195,25 +265,28 @@ namespace Pulp
         }
         protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Invalidate(); }
         protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Invalidate(); }
+        protected override void Dispose(bool disposing) { if (disposing) Motion.CancelOwner(this); base.Dispose(disposing); }
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics;
             Theme.Crisp(g);
             g.Clear(BackColor);
-            var track = new RectangleF(0.5f, 0.5f, Width - 1, Height - 1);
-            Theme.Fill(g, track, Theme.CardSoft, S(8));
-            Theme.Stroke(g, track, Focused ? Theme.Sub : Theme.Border, S(8), Math.Max(1, s));
+            var track = new RectangleF(0, 0, Width, Height);
+            Surface.FillRecessed(g, track, S(9), s, Focused ? 0.6f : 0f);
+            if (!pillInit) { pillInit = true; pillX = Cell(index).X; }
+            int cellW = (Width - S(8)) / Items.Length;
+            for (int i = 0; i < Items.Length; i++)
+            {
+                if (i == hover && i != index)
+                    Surface.FillHoverPill(g, Cell(i), S(6), 1.0f);
+            }
+            var activeR = new RectangleF(pillX, S(4), cellW, Height - S(8));
+            Surface.FillCard(g, activeR, S(6), s, selected: true);
+            Theme.Fill(g, new RectangleF(activeR.X + activeR.Width / 2f - S(8), activeR.Bottom - S(4), S(16), S(2.5f)), Theme.Accent, S(1.25f));
             for (int i = 0; i < Items.Length; i++)
             {
                 var c = Cell(i);
                 bool sel = i == index;
-                if (sel)
-                {
-                    Theme.Fill(g, c, Theme.Card, S(6));
-                    Theme.Edge(g, c, S(6), s);
-                    Theme.Fill(g, new RectangleF(c.X + c.Width / 2f - S(8), c.Bottom - S(4), S(16), S(2.5f)), Theme.Accent, S(1.25f));
-                }
-                else if (i == hover) Theme.Fill(g, c, Theme.CardHi, S(6));
                 TextRenderer.DrawText(g, Items[i], Font, c, sel || i == hover ? Theme.Text : Theme.Sub,
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
             }
@@ -226,10 +299,17 @@ namespace Pulp
         readonly App app;
         float s;                // this window's monitor scale; a DPI change rebuilds the page controls
         readonly string[] pages = { "General", "History", "Link cleaner", "Ignored apps" };
+        static readonly string[] pageIcons = { "\uE713", "\uE81C", "\uE71B", "\uE8D7" }; // Settings, History, Link, Shield/Apps
         readonly List<Panel> pagePanels = new List<Panel>();
-        Font fBody, fSmall, fTitle, fNav, fLogo;
+        Font fBody, fSmall, fTitle, fNav, fNavIcon, fLogo;
         int page, hoverNav = -1;
+        bool hoverToggle;
+        bool sidebarCollapsed;
+        float navWAnim, navPillY;
+        bool navPillInit;
         Label status;
+        FlatBtn saveBtn, cancelBtn;
+        ToolTip navTip;
 
         // controls
         DarkBox hotkeyBox, maxItems, imageCap, keepFmt, rules, tryLink, ignored;
@@ -243,10 +323,13 @@ namespace Pulp
         string userRulesText;
 
         int S(float v) => (int)Math.Round(v * s);
-        int NavW => S(176);
+        int NavExpanded => S(168);
+        int NavCollapsed => S(52);
+        int NavW => (int)Math.Round(navWAnim > 0 ? navWAnim : (sidebarCollapsed ? NavCollapsed : NavExpanded));
         int W => S(700);
         int H => S(590);
         Rectangle Content => new Rectangle(NavW + S(24), S(20), W - NavW - S(48), H - S(90));
+        Rectangle ToggleRect => new Rectangle(sidebarCollapsed ? (NavW - S(32)) / 2 : NavW - S(38), S(19), S(32), S(32));
 
         public SettingsForm(App a, string startPage)
         {
@@ -262,6 +345,9 @@ namespace Pulp
             KeyPreview = true;
             SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
             s = Dpi.ForPoint(Cursor.Position);   // it opens centred on the screen under the mouse
+            sidebarCollapsed = app.S.SidebarCollapsed;
+            navWAnim = sidebarCollapsed ? NavCollapsed : NavExpanded;
+            navTip = Tips.Make(() => s);
             pendingHotkey = app.S.Hotkey;
             Build(startPage);
         }
@@ -272,31 +358,62 @@ namespace Pulp
             fSmall = Theme.Ui(Weight.Medium, 9f, s);
             fTitle = Theme.Ui(Weight.SemiBold, 15f, s);
             fNav = Theme.Ui(Weight.Medium, 10.5f, s);
+            fNavIcon = Theme.Icon(11.5f, s);
             fLogo = Theme.Ui(Weight.SemiBold, 13f, s);
         }
 
         void Build(string startPage)
         {
             ClientSize = new Size(W, H);
+            navWAnim = sidebarCollapsed ? NavCollapsed : NavExpanded;
+            navPillInit = false;
             MakeFonts();
             BuildGeneral();
             BuildHistory();
             BuildLinks();
             BuildIgnored();
 
-            var save = new FlatBtn("Save", s, true) { Location = new Point(W - S(24) - S(96), H - S(52)) };
-            save.Click += (o, e) => Save();
-            var cancel = new FlatBtn("Cancel", s) { Location = new Point(save.Left - S(104), save.Top) };
-            cancel.Click += (o, e) => Close();
-            status = new CrispLabel { AutoSize = false, Location = new Point(NavW + S(24), save.Top), Size = new Size(cancel.Left - NavW - S(36), save.Height), ForeColor = Theme.Red, Font = fSmall, TextAlign = ContentAlignment.MiddleLeft, BackColor = Theme.Bg };
-            Controls.Add(save);
-            Controls.Add(cancel);
+            saveBtn = new FlatBtn("Save", s, true) { Location = new Point(W - S(24) - S(96), H - S(52)) };
+            saveBtn.Click += (o, e) => Save();
+            cancelBtn = new FlatBtn("Cancel", s) { Location = new Point(saveBtn.Left - S(104), saveBtn.Top) };
+            cancelBtn.Click += (o, e) => Close();
+            status = new CrispLabel { AutoSize = false, Location = new Point(NavW + S(24), saveBtn.Top), Size = new Size(cancelBtn.Left - NavW - S(36), saveBtn.Height), ForeColor = Theme.Red, Font = fSmall, TextAlign = ContentAlignment.MiddleLeft, BackColor = Theme.Bg };
+            Controls.Add(saveBtn);
+            Controls.Add(cancelBtn);
             Controls.Add(status);
             AcceptButton = null;
             CancelButton = null;
 
             int start = Array.IndexOf(pages, startPage ?? "");
             ShowPage(start < 0 ? 0 : start);
+        }
+
+        void LayoutSidebarDependent()
+        {
+            var c = Content;
+            foreach (var p in pagePanels) { p.Location = c.Location; p.Size = c.Size; }
+            if (status != null && cancelBtn != null)
+            {
+                status.Location = new Point(NavW + S(24), saveBtn.Top);
+                status.Size = new Size(Math.Max(S(40), cancelBtn.Left - NavW - S(36)), saveBtn.Height);
+            }
+        }
+
+        void ToggleSidebar()
+        {
+            sidebarCollapsed = !sidebarCollapsed;
+            app.S.SidebarCollapsed = sidebarCollapsed;
+            try { app.S.Save(); } catch { }
+            float target = sidebarCollapsed ? NavCollapsed : NavExpanded;
+            Motion.To(this, "navW", target, 180.0, v =>
+            {
+                navWAnim = v;
+                if (!IsDisposed) { LayoutSidebarDependent(); Invalidate(); }
+            }, () =>
+            {
+                navWAnim = target;
+                if (!IsDisposed) { LayoutSidebarDependent(); Invalidate(); }
+            }, initial: navWAnim);
         }
 
         // moved to a monitor with another DPI: rebuild every control at the new size (never stretched),
@@ -376,8 +493,15 @@ namespace Pulp
 
         protected override void OnFormClosed(FormClosedEventArgs e)
         {
+            Motion.CancelOwner(this);
             base.OnFormClosed(e);
             if (hotkeySuspended) { app.ResumeHotkey(); hotkeySuspended = false; }
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) { Motion.CancelOwner(this); navTip?.Dispose(); }
+            base.Dispose(disposing);
         }
 
         // ------------------------------------------------------------ layout helpers
@@ -637,7 +761,7 @@ namespace Pulp
         }
 
         // ------------------------------------------------------------ nav
-        Rectangle NavItem(int i) => new Rectangle(S(10), S(70) + i * S(40), NavW - S(20), S(36));
+        Rectangle NavItem(int i) => new Rectangle(S(8), S(70) + i * S(40), Math.Max(S(36), NavW - S(16)), S(36));
 
         void ShowPage(int i)
         {
@@ -645,6 +769,17 @@ namespace Pulp
             for (int k = 0; k < pagePanels.Count; k++) pagePanels[k].Visible = k == i;
             status.Text = "";
             if (i == 1) UpdateUsage();
+            float targetY = NavItem(page).Y;
+            if (!navPillInit || !Visible)
+            {
+                navPillInit = true;
+                navPillY = targetY;
+                Motion.Snap(this, "navPillY", targetY);
+            }
+            else
+            {
+                Motion.SpringTo(this, "navPillY", targetY, 26f, v => { navPillY = v; if (!IsDisposed) Invalidate(new Rectangle(0, 0, NavW + S(4), H)); }, initial: navPillY);
+            }
             Invalidate();
         }
 
@@ -654,34 +789,77 @@ namespace Pulp
             Theme.Crisp(g);   // grayscale text, no ClearType fringes
             g.Clear(Theme.Bg);
             using (var b = new SolidBrush(Theme.Nav)) g.FillRectangle(b, 0, 0, NavW, H);
+            using (var p = new Pen(Color.FromArgb(Theme.IsLight ? 24 : 20, Theme.IsLight ? 0 : 255, Theme.IsLight ? 0 : 255, Theme.IsLight ? 0 : 255), 1f))
+                g.DrawLine(p, NavW - 1, 0, NavW - 1, H);
             Theme.DrawTopLine(g, W, s);
-            Theme.DrawLogo(g, new RectangleF(S(18), S(20), S(30), S(30)));
-            TextRenderer.DrawText(g, "Pulp", fLogo, new Rectangle(S(56), S(18), S(110), S(34)), Theme.Text, TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
+
+            bool showLabels = NavW > S(95);
+            if (showLabels)
+            {
+                Theme.DrawLogo(g, new RectangleF(S(14), S(20), S(28), S(28)));
+                TextRenderer.DrawText(g, "Pulp", fLogo, new Rectangle(S(48), S(18), Math.Max(0, NavW - S(90)), S(32)), Theme.Text, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+            }
+
+            // Tonic-style white glyph sidebar collapse toggle
+            var tr = ToggleRect;
+            if (hoverToggle) Surface.FillHoverPill(g, tr, S(8), 1.2f);
+            TextRenderer.DrawText(g, "\uE700", fNavIcon, tr, hoverToggle ? Theme.Text : Theme.Sub, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+
+            // Spring-gliding active nav pill + left accent bar
+            if (!navPillInit) { navPillInit = true; navPillY = NavItem(page).Y; }
+            var activeR = new RectangleF(S(8), navPillY, Math.Max(S(36), NavW - S(16)), S(36));
+            Surface.FillCard(g, activeR, S(8), s, selected: true);
+            Theme.Fill(g, new RectangleF(activeR.X + S(2), activeR.Y + S(9), S(3), activeR.Height - S(18)), Theme.Accent, S(1.5f));
+
             for (int i = 0; i < pages.Length; i++)
             {
                 var r = NavItem(i);
-                if (i == page) { Theme.Fill(g, r, Theme.Card, S(6)); Theme.Edge(g, r, S(6), s); }
-                else if (i == hoverNav) Theme.Fill(g, r, Theme.NavHover, S(6));
-                if (i == page) Theme.Fill(g, new Rectangle(r.X, r.Y + S(9), S(3), r.Height - S(18)), Theme.Accent, S(1.5f));
-                TextRenderer.DrawText(g, pages[i], fNav, new Rectangle(r.X + S(14), r.Y, r.Width - S(14), r.Height), i == page ? Theme.Text : Theme.Sub, TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
+                if (i == hoverNav && i != page) Surface.FillHoverPill(g, r, S(8), 1.0f);
+                var fg = i == page ? Theme.Text : Theme.Sub;
+                if (showLabels)
+                {
+                    var iconR = new Rectangle(r.X + S(10), r.Y, S(24), r.Height);
+                    TextRenderer.DrawText(g, pageIcons[i], fNavIcon, iconR, i == page ? Theme.AccentText : Theme.Sub, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+                    TextRenderer.DrawText(g, pages[i], fNav, new Rectangle(r.X + S(38), r.Y, Math.Max(0, r.Width - S(42)), r.Height), fg, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+                }
+                else
+                {
+                    TextRenderer.DrawText(g, pageIcons[i], fNavIcon, r, i == page ? Theme.AccentText : Theme.Sub, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+                }
             }
-            TextRenderer.DrawText(g, "Version " + Application.ProductVersion.Split('+')[0], fSmall, new Rectangle(S(18), H - S(40), NavW - S(20), S(20)), Theme.Dim, TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
+            if (showLabels)
+                TextRenderer.DrawText(g, "Version " + Application.ProductVersion.Split('+')[0], fSmall, new Rectangle(S(14), H - S(40), Math.Max(0, NavW - S(20)), S(20)), Theme.Dim, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
         }
 
         protected override void OnMouseMove(MouseEventArgs e)
         {
             base.OnMouseMove(e);
+            bool ht = ToggleRect.Contains(e.Location);
             int h = -1;
-            for (int i = 0; i < pages.Length; i++) if (NavItem(i).Contains(e.Location)) h = i;
-            if (h != hoverNav) { hoverNav = h; Cursor = h >= 0 ? Cursors.Hand : Cursors.Default; Invalidate(); }
+            if (!ht) for (int i = 0; i < pages.Length; i++) if (NavItem(i).Contains(e.Location)) h = i;
+            if (h != hoverNav || ht != hoverToggle)
+            {
+                hoverNav = h;
+                hoverToggle = ht;
+                Cursor = (h >= 0 || ht) ? Cursors.Hand : Cursors.Default;
+                string tipText = ht ? (sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar") : (h >= 0 && sidebarCollapsed ? pages[h] : null);
+                if (tipText != navTip.GetToolTip(this)) navTip.SetToolTip(this, tipText);
+                Invalidate(new Rectangle(0, 0, NavW + S(4), H));
+            }
         }
 
-        protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); if (hoverNav != -1) { hoverNav = -1; Invalidate(); } }
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            base.OnMouseLeave(e);
+            if (hoverNav != -1 || hoverToggle) { hoverNav = -1; hoverToggle = false; Invalidate(new Rectangle(0, 0, NavW + S(4), H)); }
+        }
 
         protected override void OnMouseUp(MouseEventArgs e)
         {
             base.OnMouseUp(e);
-            for (int i = 0; i < pages.Length; i++) if (NavItem(i).Contains(e.Location)) ShowPage(i);
+            if (e.Button != MouseButtons.Left) return;
+            if (ToggleRect.Contains(e.Location)) { ToggleSidebar(); return; }
+            for (int i = 0; i < pages.Length; i++) if (NavItem(i).Contains(e.Location)) { ShowPage(i); return; }
         }
 
         // ------------------------------------------------------------ save

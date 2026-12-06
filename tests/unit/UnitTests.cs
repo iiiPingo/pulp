@@ -21,6 +21,8 @@ static class UnitTests
         ZoomChecks();
         TextInputChecks();
         MotionChecks();
+        ImagePreviewChecks();
+        MenuAndPillChecks();
         Console.WriteLine(fails == 0 ? "All tests passed" : fails + " failed");
         return fails == 0 ? 0 : 1;
     }
@@ -89,12 +91,12 @@ static class UnitTests
             var fresh = Settings.Load(file);
             Check(fresh.FirstRun && !fresh.KeepOnTop && fresh.SmoothUi, "no settings file: first run, Keep on top off, SmoothUi on");
 
-            var a = new Settings { KeepOnTop = true, SmoothUi = false, HideAfterPaste = true, Zoom = 130, Theme = ThemeMode.Oled, MaxItems = 5000, WinX = 10, WinY = 20, WinW = 500, WinH = 700 };
+            var a = new Settings { KeepOnTop = true, SmoothUi = false, SidebarCollapsed = true, HideAfterPaste = true, Zoom = 130, Theme = ThemeMode.Oled, MaxItems = 5000, WinX = 10, WinY = 20, WinW = 500, WinH = 700 };
             a.Save(file);
             var b = Settings.Load(file);
-            Check(b.KeepOnTop && !b.SmoothUi && b.HideAfterPaste && b.Zoom == 130 && b.Theme == ThemeMode.Oled && b.MaxItems == 5000
-                && b.WinX == 10 && b.WinY == 20 && b.WinW == 500 && b.WinH == 700, "round trip keeps Keep on top, SmoothUi, and the rest");
-            Check(File.ReadAllText(file).Contains("keepontop=1") && File.ReadAllText(file).Contains("smoothui=0"), "saved as keepontop=1 and smoothui=0");
+            Check(b.KeepOnTop && !b.SmoothUi && b.SidebarCollapsed && b.HideAfterPaste && b.Zoom == 130 && b.Theme == ThemeMode.Oled && b.MaxItems == 5000
+                && b.WinX == 10 && b.WinY == 20 && b.WinW == 500 && b.WinH == 700, "round trip keeps Keep on top, SmoothUi, SidebarCollapsed, and the rest");
+            Check(File.ReadAllText(file).Contains("keepontop=1") && File.ReadAllText(file).Contains("smoothui=0") && File.ReadAllText(file).Contains("sidebarcollapsed=1"), "saved as keepontop=1, smoothui=0, sidebarcollapsed=1");
 
             b.KeepOnTop = false; b.SmoothUi = true; b.Save(file);
             var c = Settings.Load(file);
@@ -306,5 +308,57 @@ static class UnitTests
         Motion.SystemAnimationsOverride = null;
         Motion.ClearForTest();
         Motion.Headless = false;
+    }
+
+    // ------------------------------------------------------------ ImagePreviewPopup placement & aspect-fit math
+    static void ImagePreviewChecks()
+    {
+        // Aspect fit: tiny image must never upscale
+        var tiny = ImagePreviewLayout.FitImage(48, 32, 420, 340);
+        Check(tiny.Width == 48 && tiny.Height == 32, "FitImage: tiny image does not upscale");
+
+        // Wide image clamped by maxW preserving aspect ratio
+        var wide = ImagePreviewLayout.FitImage(1920, 1080, 420, 340);
+        Check(wide.Width == 420 && wide.Height == 236, "FitImage: wide 16:9 image clamps to maxW (" + wide.Width + "x" + wide.Height + ")");
+
+        // Tall image clamped by maxH preserving aspect ratio
+        var tall = ImagePreviewLayout.FitImage(800, 2000, 420, 340);
+        Check(tall.Width == 136 && tall.Height == 340, "FitImage: tall image clamps to maxH (" + tall.Width + "x" + tall.Height + ")");
+
+        // Placement: opens to the right when room exists
+        var wa = new Rectangle(0, 0, 1920, 1040);
+        var ownerLeft = new Rectangle(100, 150, 500, 680);
+        var row = new Rectangle(110, 300, 480, 100);
+        var ptRight = ImagePreviewLayout.Place(row, ownerLeft, new Size(440, 320), wa, 12, out bool right1);
+        Check(right1 && ptRight.X == ownerLeft.Right + 12 && ptRight.Y >= wa.Top && ptRight.Y + 320 <= wa.Bottom, "Place: opens right when room exists");
+
+        // Placement: flips to the left near right screen edge
+        var ownerNearRight = new Rectangle(1380, 150, 500, 680);
+        var rowRight = new Rectangle(1390, 300, 480, 100);
+        var ptLeft = ImagePreviewLayout.Place(rowRight, ownerNearRight, new Size(440, 320), wa, 12, out bool right2);
+        Check(!right2 && ptLeft.X == ownerNearRight.Left - 12 - 440, "Place: flips left near right screen edge");
+
+        // Placement: multi-monitor negative coordinates (left monitor at -1920..0)
+        var negWa = new Rectangle(-1920, 0, 1920, 1040);
+        var negOwner = new Rectangle(-560, 100, 500, 680);
+        var negRow = new Rectangle(-550, 700, 480, 100);
+        var ptNeg = ImagePreviewLayout.Place(negRow, negOwner, new Size(440, 320), negWa, 12, out bool right3);
+        Check(!right3 && ptNeg.X >= negWa.Left && ptNeg.X + 440 <= negWa.Right && ptNeg.Y + 320 <= negWa.Bottom, "Place: multi-monitor negative coordinates flip & clamp cleanly");
+
+        // Placement: vertical clamp near bottom edge
+        var bottomRow = new Rectangle(110, 960, 480, 100);
+        var ptBottom = ImagePreviewLayout.Place(bottomRow, ownerLeft, new Size(440, 320), wa, 12, out _);
+        Check(ptBottom.Y + 320 == wa.Bottom, "Place: clamps vertically inside bottom working area");
+    }
+
+    // ------------------------------------------------------------ Menu & filter pill layout math
+    static void MenuAndPillChecks()
+    {
+        var pill = MenuLayout.PillRect(new Rectangle(0, 34, 220, 30), 6, 1);
+        Check(Math.Abs(pill.X - 6f) < 0.01f && Math.Abs(pill.Y - 35f) < 0.01f && Math.Abs(pill.Width - 208f) < 0.01f && Math.Abs(pill.Height - 28f) < 0.01f, "MenuLayout.PillRect insets cleanly");
+        Check(Math.Abs(MenuLayout.ScaleFromFontPx(Fonts.Px(Theme.MenuPt, 1.5f)) - 1.5f) < 0.02f, "MenuLayout.ScaleFromFontPx recovers 1.5x scale");
+
+        var lerped = FilterLayout.LerpPill(new RectangleF(16, 70, 48, 30), new Rectangle(120, 70, 68, 30), 0.5f);
+        Check(Math.Abs(lerped.X - 68f) < 0.01f && Math.Abs(lerped.Width - 58f) < 0.01f && Math.Abs(lerped.Height - 30f) < 0.01f, "FilterLayout.LerpPill interpolates position and width");
     }
 }

@@ -72,5 +72,16 @@ namespace Pulp
             }
             return lines;
         }
+
+        // Interpolates a gliding pill rectangle between two chip rects for tests and animations.
+        public static RectangleF LerpPill(RectangleF from, Rectangle to, float t)
+        {
+            float k = Math.Max(0f, Math.Min(1f, t));
+            return new RectangleF(
+                from.X + (to.X - from.X) * k,
+                from.Y + (to.Y - from.Y) * k,
+                from.Width + (to.Width - from.Width) * k,
+                from.Height + (to.Height - from.Height) * k);
+        }
     }
 }

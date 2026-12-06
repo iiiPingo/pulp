@@ -131,8 +131,7 @@ namespace Pulp
                 {
                     var g = e.Graphics;
                     Theme.Crisp(g);
-                    using (var b = new SolidBrush(Theme.MenuBack)) g.FillRectangle(b, e.Bounds);
-                    using (var p = new Pen(Theme.Border)) g.DrawRectangle(p, e.Bounds.X, e.Bounds.Y, e.Bounds.Width - 1, e.Bounds.Height - 1);
+                    Surface.FillPopup(g, e.Bounds, 0f, scale());
                     TextRenderer.DrawText(g, e.ToolTipText, font(), e.Bounds, Theme.Text, F | TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
                 }
                 catch { }
