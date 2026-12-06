@@ -17,10 +17,12 @@ namespace Pulp
     {
         // family names as Windows sees them (name table ID 1). Bold is the "Bold" style of the plain family.
         public const string Sans = "Inter", SansMedium = "Inter Medium", SansSemi = "Inter SemiBold",
-            Arabic = "Noto Sans Arabic", ArabicMedium = "Noto Sans Arabic Med", ArabicSemi = "Noto Sans Arabic SemBd";
+            Arabic = "Noto Sans Arabic", ArabicMedium = "Noto Sans Arabic Med", ArabicSemi = "Noto Sans Arabic SemBd",
+            Lexend = "Lexend", LexendMedium = "Lexend Medium";
         public static readonly string[] Files = {
             "Inter-Medium.ttf", "Inter-SemiBold.ttf", "Inter-Bold.ttf",
             "NotoSansArabic-Medium.ttf", "NotoSansArabic-SemiBold.ttf", "NotoSansArabic-Bold.ttf" };
+        public static readonly string[] UiFiles = { "Lexend-Medium.ttf", "Lexend-Bold.ttf" };
 
         static readonly PrivateFontCollection pfc = new PrivateFontCollection();
         static bool loaded;
@@ -37,26 +39,31 @@ namespace Pulp
                 loaded = true;
                 var asm = typeof(Fonts).Assembly;
                 foreach (var name in Files)
-                {
-                    try
-                    {
-                        byte[] data;
-                        using (var s = asm.GetManifestResourceStream("Pulp.Fonts." + name))
-                        {
-                            if (s == null) continue;
-                            using (var ms = new MemoryStream()) { s.CopyTo(ms); data = ms.ToArray(); }
-                        }
-                        // GDI+ needs the memory to stay alive for the life of the process: never freed on purpose
-                        IntPtr mem = Marshal.AllocCoTaskMem(data.Length);
-                        Marshal.Copy(data, 0, mem, data.Length);
-                        pfc.AddMemoryFont(mem, data.Length);
-                        try { AddFontMemResourceEx(mem, (uint)data.Length, IntPtr.Zero, out _); }
-                        catch (DllNotFoundException) { }      // not Windows (tests)
-                        catch (EntryPointNotFoundException) { }
-                    }
-                    catch { }   // a font that fails to load just falls back to Segoe UI
-                }
+                    LoadOne(asm, name);
+                foreach (var name in UiFiles)
+                    LoadOne(asm, name);
             }
+        }
+
+        static void LoadOne(System.Reflection.Assembly asm, string name)
+        {
+            try
+            {
+                byte[] data;
+                using (var s = asm.GetManifestResourceStream("Pulp.Fonts." + name))
+                {
+                    if (s == null) return;
+                    using (var ms = new MemoryStream()) { s.CopyTo(ms); data = ms.ToArray(); }
+                }
+                // GDI+ needs the memory to stay alive for the life of the process: never freed on purpose
+                IntPtr mem = Marshal.AllocCoTaskMem(data.Length);
+                Marshal.Copy(data, 0, mem, data.Length);
+                pfc.AddMemoryFont(mem, data.Length);
+                try { AddFontMemResourceEx(mem, (uint)data.Length, IntPtr.Zero, out _); }
+                catch (DllNotFoundException) { }      // not Windows (tests)
+                catch (EntryPointNotFoundException) { }
+            }
+            catch { }   // a font that fails to load just falls back to Segoe UI
         }
 
         // the bundled family with this name, or null if it didn't load
@@ -105,6 +112,25 @@ namespace Pulp
             if (fam != null && fam.IsStyleAvailable(style)) return new Font(fam, px, style, GraphicsUnit.Pixel);
             if (fam != null && fam.IsStyleAvailable(FontStyle.Regular)) return new Font(fam, px, FontStyle.Regular, GraphicsUnit.Pixel);
             return new Font("Segoe UI", px, w == Weight.Medium ? FontStyle.Regular : FontStyle.Bold, GraphicsUnit.Pixel);
+        }
+
+        // Minibar's bundled Lexend (Medium / Bold) for Settings, dropdown menus, Pulp name, and filters
+        public static Font GetLexend(Weight w, float pt, float scale)
+        {
+            bool bold = w != Weight.Medium;
+            float px = (float)Math.Round(Px(pt, scale) * 4) / 4f;
+            string key = (bold ? "xb" : "xm") + px.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture);
+            lock (cache)
+            {
+                if (cache.TryGetValue(key, out var f)) return f;
+                var fam = Family(bold ? Lexend : LexendMedium);
+                var style = bold ? FontStyle.Bold : FontStyle.Regular;
+                if (fam != null && fam.IsStyleAvailable(style)) f = new Font(fam, px, style, GraphicsUnit.Pixel);
+                else if (fam != null && fam.IsStyleAvailable(FontStyle.Regular)) f = new Font(fam, px, FontStyle.Regular, GraphicsUnit.Pixel);
+                else f = Make(w, px, false);
+                cache[key] = f;
+                return f;
+            }
         }
 
         // a system font by name (icon glyphs, Consolas), cached the same way

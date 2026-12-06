@@ -152,7 +152,7 @@ namespace Pulp
         int modal;   // >0 while a dialog we opened from the panel is up
         bool menuFromPanel;
 
-        static Font MenuFont(float scale) => Theme.Ui(Weight.Medium, Theme.MenuPt, scale);
+        static Font MenuFont(float scale) => Theme.Lexend(Weight.Medium, Theme.MenuPt, scale);
 
         public App(bool startHidden)
         {
@@ -825,8 +825,8 @@ namespace Pulp
         {
             menu.Items.Clear();
             float sc = MenuLayout.ScaleFromFontPx(menu.Font.Size);
-            Font fReg = Theme.Ui(Weight.Medium, Theme.MenuPt, sc);
-            Font fSemi = Theme.Ui(Weight.SemiBold, Theme.MenuPt, sc);
+            Font fReg = Theme.Lexend(Weight.Medium, Theme.MenuPt, sc);
+            Font fSemi = Theme.Lexend(Weight.Bold, Theme.MenuPt, sc);
             menu.Items.Add(Mi("Open Pulp", OpenFromTray, keys: S.Hotkey.ToString(), font: fSemi));
             menu.Items.Add(Mi("Pause recording", () => SetPaused(!S.Paused), true, S.Paused, font: fReg));
             menu.Items.Add(new ToolStripSeparator());

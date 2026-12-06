@@ -43,11 +43,11 @@ namespace Pulp
         {
             s = scale;
             title = header;
-            fHead = Theme.Ui(Weight.SemiBold, 10.5f, scale);
+            fHead = Theme.Lexend(Weight.Bold, 10.5f, scale);
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
             BackColor = Theme.Card;
             ForeColor = Theme.Text;
-            Font = Theme.Ui(Weight.Medium, 10f, scale);
+            Font = Theme.Lexend(Weight.Medium, 10f, scale);
         }
         int S(float v) => (int)Math.Round(v * s);
         protected override void OnPaint(PaintEventArgs e)
@@ -79,7 +79,7 @@ namespace Pulp
             Box = new CrispTextBox
             {
                 BorderStyle = BorderStyle.None, BackColor = Theme.Field, ForeColor = Theme.Text,
-                Font = mono ? Fonts.Plain("Consolas", 10f, scale) : Theme.Ui(Weight.Medium, 10f, scale),
+                Font = mono ? Fonts.Plain("Consolas", 10f, scale) : Theme.Lexend(Weight.Medium, 10f, scale),
                 Multiline = multiline, AcceptsReturn = multiline, WordWrap = false, Dock = DockStyle.Fill,
                 ScrollBars = multiline ? ScrollBars.Both : ScrollBars.None,
             };
@@ -111,7 +111,7 @@ namespace Pulp
         {
             s = scale;
             Text = text;
-            Font = Theme.Ui(Weight.Medium, 10f, scale);
+            Font = Theme.Lexend(Weight.Medium, 10f, scale);
             ForeColor = Theme.Text;
             BackColor = Theme.Card;
             Cursor = Cursors.Hand;
@@ -190,7 +190,7 @@ namespace Pulp
             s = scale;
             Text = text;
             Primary = primary;
-            Font = Theme.Ui(primary ? Weight.SemiBold : Weight.Medium, 10f, scale);
+            Font = Theme.Lexend(primary ? Weight.Bold : Weight.Medium, 10f, scale);
             Cursor = Cursors.Hand;
             BackColor = Theme.Bg;
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.Selectable, true);
@@ -250,7 +250,7 @@ namespace Pulp
         {
             s = scale;
             Items = items;
-            Font = Theme.Ui(Weight.Medium, 10f, scale);
+            Font = Theme.Lexend(Weight.Medium, 10f, scale);
             BackColor = Theme.Card;
             ForeColor = Theme.Text;
             Cursor = Cursors.Hand;
@@ -339,7 +339,7 @@ namespace Pulp
         public AccentPicker(float scale)
         {
             s = scale;
-            fPlus = Theme.Ui(Weight.SemiBold, 11f, scale);
+            fPlus = Theme.Lexend(Weight.Bold, 11f, scale);
             BackColor = Theme.Card;
             ForeColor = Theme.Text;
             Cursor = Cursors.Hand;
@@ -523,12 +523,12 @@ namespace Pulp
 
         void MakeFonts()
         {
-            fBody = Theme.Ui(Weight.Medium, 10f, s);
-            fSmall = Theme.Ui(Weight.Medium, 9f, s);
-            fTitle = Theme.Ui(Weight.SemiBold, 15f, s);
-            fNav = Theme.Ui(Weight.Medium, 10.5f, s);
+            fBody = Theme.Lexend(Weight.Medium, 10f, s);
+            fSmall = Theme.Lexend(Weight.Medium, 9f, s);
+            fTitle = Theme.Lexend(Weight.Bold, 15f, s);
+            fNav = Theme.Lexend(Weight.Medium, 10.5f, s);
             fNavIcon = Theme.Icon(11.5f, s);
-            fLogo = Theme.Ui(Weight.SemiBold, 13f, s);
+            fLogo = Theme.Lexend(Weight.Bold, 13f, s);
             Font = fBody;
         }
 

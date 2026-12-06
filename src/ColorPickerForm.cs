@@ -37,7 +37,7 @@ namespace Pulp
             AutoScaleMode = AutoScaleMode.None;
             BackColor = Theme.Bg;
             ForeColor = Theme.Text;
-            Font = Theme.Ui(Weight.Medium, 10f, s);
+            Font = Theme.Lexend(Weight.Medium, 10f, s);
             ClientSize = new Size(S(FormWidth), S(FormHeight));
             KeyPreview = true;
 
@@ -49,7 +49,7 @@ namespace Pulp
                 Location = new Point(S(16), S(222)),
                 Size = new Size(S(120), S(32)),
             };
-            hexBox.Box.Font = Theme.Ui(Weight.SemiBold, 9.75f, s);
+            hexBox.Box.Font = Theme.Lexend(Weight.Bold, 9.75f, s);
             hexBox.Box.MaxLength = 7;
             hexBox.Box.Text = Theme.Hex(original);
             hexBox.Box.LostFocus += (o, e) => UpdateHexText();
@@ -99,15 +99,15 @@ namespace Pulp
                 if (newScale > 0.25f && Math.Abs(s - newScale) > 0.001f)
                 {
                     s = newScale;
-                    Font = Theme.Ui(Weight.Medium, 10f, s);
+                    Font = Theme.Lexend(Weight.Medium, 10f, s);
                     surface.SetScale(s);
                     surface.Bounds = new Rectangle(0, 0, S(FormWidth), S(218));
                     hexBox.Bounds = new Rectangle(S(16), S(222), S(120), S(32));
-                    hexBox.Box.Font = Theme.Ui(Weight.SemiBold, 9.75f, s);
+                    hexBox.Box.Font = Theme.Lexend(Weight.Bold, 9.75f, s);
                     btnCancel.Bounds = new Rectangle(S(16), S(268), S(120), S(32));
-                    btnCancel.Font = Theme.Ui(Weight.Medium, 10f, s);
+                    btnCancel.Font = Theme.Lexend(Weight.Medium, 10f, s);
                     btnApply.Bounds = new Rectangle(S(148), S(268), S(120), S(32));
-                    btnApply.Font = Theme.Ui(Weight.SemiBold, 10f, s);
+                    btnApply.Font = Theme.Lexend(Weight.Bold, 10f, s);
                     var target = SizeFromClientSize(new Size(S(FormWidth), S(FormHeight)));
                     SetBounds(suggested.X, suggested.Y, target.Width, target.Height);
                     Invalidate(true);
@@ -181,7 +181,7 @@ namespace Pulp
             {
                 f = form;
                 s = scale;
-                fSample = Theme.Ui(Weight.SemiBold, 9.5f, s);
+                fSample = Theme.Lexend(Weight.Bold, 9.5f, s);
                 SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
                 BackColor = Theme.Bg;
             }
@@ -190,7 +190,7 @@ namespace Pulp
             {
                 if (newScale <= 0.25f || Math.Abs(s - newScale) < 0.001f) return;
                 s = newScale;
-                fSample = Theme.Ui(Weight.SemiBold, 9.5f, s);
+                fSample = Theme.Lexend(Weight.Bold, 9.5f, s);
                 svBmp?.Dispose(); svBmp = null; svHue = -1;
                 hueBmp?.Dispose(); hueBmp = null;
                 Invalidate();

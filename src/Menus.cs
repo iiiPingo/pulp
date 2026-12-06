@@ -250,8 +250,8 @@ namespace Pulp
             float sc = Scale(e.ToolStrip);
             bool isShortcut = e.Item is ToolStripMenuItem mi && mi.ShortcutKeyDisplayString == e.Text;
             Color fg = !e.Item.Enabled ? Theme.Dim : isShortcut ? Theme.Dim : Theme.Text;
-            bool semi = !isShortcut && e.Item.Font != null && (e.Item.Font.Bold || e.Item.Font.Name == Fonts.SansSemi);
-            Font font = Theme.Ui(semi ? Weight.SemiBold : Weight.Medium, isShortcut ? Theme.MenuPt - 0.5f : Theme.MenuPt, sc);
+            bool semi = !isShortcut && e.Item.Font != null && (e.Item.Font.Bold || e.Item.Font.Name == Fonts.Lexend);
+            Font font = Theme.Lexend(semi ? Weight.Bold : Weight.Medium, isShortcut ? Theme.MenuPt - 0.5f : Theme.MenuPt, sc);
             var flags = TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding
                 | (isShortcut ? TextFormatFlags.Right : TextFormatFlags.Left);
             TextRenderer.DrawText(g, e.Text ?? "", font, e.TextRectangle, fg, flags);

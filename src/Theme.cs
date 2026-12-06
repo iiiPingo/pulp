@@ -231,6 +231,7 @@ namespace Pulp
         // Sizes are in points at a scale (1 = 96 dpi, times zoom in the history window); fonts are cached and shared.
         public static Font Ui(Weight w, float pt, float scale) => Fonts.Get(w, pt, scale);
         public static Font UiArabic(Weight w, float pt, float scale) => Fonts.Get(w, pt, scale, true);
+        public static Font Lexend(Weight w, float pt, float scale) => Fonts.GetLexend(w, pt, scale);
         public static Font Icon(float pt, float scale) => Fonts.Plain(IconFont, pt, scale);
         public const float MenuPt = 10f;   // menus and tooltips: Inter Medium 10pt
 

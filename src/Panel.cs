@@ -170,8 +170,8 @@ namespace Pulp
             fTitle = Theme.Ui(Weight.SemiBold, TitlePt, s);
             fTitleAr = Theme.UiArabic(Weight.SemiBold, TitlePt, s);
             fMeta = Theme.Ui(Weight.Medium, MetaPt, s);
-            fChip = Theme.Ui(Weight.SemiBold, ChipPt, s);
-            fChipSel = Theme.Ui(Weight.Bold, ChipPt, s);
+            fChip = Theme.Lexend(Weight.Medium, ChipPt, s);
+            fChipSel = Theme.Lexend(Weight.Bold, ChipPt, s);
             fSearch = Theme.Ui(Weight.Medium, SearchPt, s);
             fSearchAr = Theme.UiArabic(Weight.Medium, SearchPt, s);
             fIcon = Theme.Icon(11.5f, s);

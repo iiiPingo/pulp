@@ -69,6 +69,11 @@ static class UnitTests
         using (var f = Fonts.Make(Weight.Medium, 13f, false)) Check(f.Size > 12.9f, "Make() works on its own");
         Check(Fonts.FamilyFor(Weight.Medium, false) == "Inter Medium" && Fonts.FamilyFor(Weight.SemiBold, true) == "Noto Sans Arabic SemBd"
             && Fonts.FamilyFor(Weight.Bold, true) == "Noto Sans Arabic", "family names match the font files");
+        foreach (var uf in Fonts.UiFiles)
+            Check(asm.GetManifestResourceStream("Pulp.Fonts." + uf) != null, "embedded UI font: " + uf);
+        var lm = Fonts.GetLexend(Weight.Medium, 10f, 1f);
+        var lb = Fonts.GetLexend(Weight.Bold, 10f, 1f);
+        Check(lm.Name.StartsWith("Lexend") && lb.Name.StartsWith("Lexend") && lb.Bold, "Lexend Medium + Bold load from bundled TTFs");
     }
 
     // TrueType table tags from the file's table directory
