@@ -3,6 +3,13 @@
 <p align="center">Clipboard history and link cleaner for Windows.</p>
 <p align="center"><a href="../../releases/latest"><b>Download the latest release</b></a></p>
 
+## New in 1.6.0
+- Floating image preview: hover over any image row to see a sharp preview beside Pulp.
+- Accent colour picker: choose a preset accent or any custom colour in Settings > General (updates live).
+- Change directory: move your Pulp history and images to any folder from the `...` menu or Settings > History.
+- Smoother UI and refreshed look: 120fps spring scrolling, gliding filter and menu pills, auto-fading scrollbar, grouped Settings cards, collapsible sidebar, Lexend UI font, and a Smooth UI toggle.
+- Better typing: Ctrl+Backspace, Ctrl+Delete, and Ctrl+A work cleanly in every text box.
+
 ## Features
 - Searchable history of text, links, files and images.
 - **Ctrl+Alt+V** opens it, Enter pastes, Shift+Enter pastes as plain text.
@@ -24,4 +31,4 @@ dotnet build -c Release
 ```
 
 ## License
-PolyForm Noncommercial 1.0.0: free for non-commercial use. See `LICENSE`. Inter and Noto Sans Arabic are under the SIL Open Font License (`src/fonts/OFL.txt`).
+PolyForm Noncommercial 1.0.0: free for non-commercial use. See `LICENSE`. Inter, Noto Sans Arabic, and Lexend are under the SIL Open Font License (`src/fonts/OFL.txt`).

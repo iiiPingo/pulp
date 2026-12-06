@@ -5,8 +5,9 @@ Run Pulp.exe. Ctrl+Alt+V opens it.
 
 New in 1.6.0:
 - Floating image preview: hover over any image row to see a sharp preview beside Pulp
-- Smoother UI: 120fps spring scrolling, gliding filter and menu pills, auto-fading scrollbar, and a Smooth UI toggle in Settings
-- Cleaner look: rounded smoked-glass menus, softer search bar with clear button and focus glow, machined cards, and a collapsible Settings sidebar
+- Accent colour picker: choose a preset accent or any custom colour in Settings > General (updates live)
+- Change directory: move your Pulp clipboard history and images to any folder from the ... menu or Settings > History
+- Smoother UI and refreshed look: 120fps spring scrolling, gliding filter and menu pills, auto-fading scrollbar, grouped Settings cards, collapsible sidebar, Lexend UI font, and a Smooth UI toggle
 - Better typing: Ctrl+Backspace, Ctrl+Delete, and Ctrl+A now work cleanly across every text box with no box characters or beeps
 
 New in 1.5.1:
