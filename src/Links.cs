@@ -39,7 +39,7 @@ namespace Pulp
     // link is kept byte for byte, and anything that doesn't parse cleanly is left alone.
     class LinkCleaner
     {
-        public static string UserRulesPath => Path.Combine(Settings.Dir, "link-rules.txt");
+        public static string UserRulesPath => DataDir.RulesPath(DataDir.Active);
 
         public const string BuiltIn = @"# Built-in rules (read-only). Your own rules in link-rules.txt are added on top.
 # Format:   site : param, param, prefix_*        remove these query parameters
@@ -132,7 +132,7 @@ unwrap t.umblr.com/redirect : z
             string user = "";
             try
             {
-                if (!File.Exists(UserRulesPath)) { Directory.CreateDirectory(Settings.Dir); File.WriteAllText(UserRulesPath, UserTemplate, Encoding.UTF8); }
+                if (!File.Exists(UserRulesPath)) { Directory.CreateDirectory(Path.GetDirectoryName(UserRulesPath)); File.WriteAllText(UserRulesPath, UserTemplate, Encoding.UTF8); }
                 user = File.ReadAllText(UserRulesPath, Encoding.UTF8);
             }
             catch { }

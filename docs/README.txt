@@ -1,7 +1,15 @@
-Pulp 1.6.0
+Pulp 1.7.0
 Clipboard history and link cleaner for Windows.
 
 Run Pulp.exe. Ctrl+Alt+V opens it.
+
+New in 1.7.0:
+- Fixed: changing the data folder could replace an older history with an empty one. Pulp now asks first: use the history that is there, replace it (the old one is kept as a .bak file), or cancel
+- Fixed: restoring settings could make Pulp forget your data folder and open an empty history
+- If your folder is missing (for example an unplugged drive), Pulp says so instead of starting over
+- Everything is now in one Pulp Data folder, with History, Clipboard Images and Config inside. Your old history is moved there automatically
+- New Open folder button in Settings > History
+- Fixed text that was cut off or overlapping in Settings
 
 New in 1.6.0:
 - Floating image preview: hover over any image row to see a sharp preview beside Pulp
@@ -28,5 +36,5 @@ New in 1.3.4:
 - Zoom: Ctrl + mouse wheel, Ctrl + = / Ctrl + -, Ctrl + 0 to reset
 - Windows 11 style menus
 
-Settings and history are in %APPDATA%\Pulp and are kept when you update.
+Settings and history are in %APPDATA%\Pulp\Pulp Data (or the folder you picked) and are kept when you update.
 FONT-LICENSE.txt is the license for the bundled fonts.

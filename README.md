@@ -3,6 +3,13 @@
 <p align="center">Clipboard history and link cleaner for Windows.</p>
 <p align="center"><a href="../../releases/latest"><b>Download the latest release</b></a></p>
 
+## New in 1.7.0
+- Fixed: changing the data folder could replace an older history with an empty one. Pulp now asks first.
+- Fixed: restoring settings could make Pulp forget your data folder.
+- Everything is in one `Pulp Data` folder with `History`, `Clipboard Images` and `Config` inside. Your old history is moved there automatically.
+- New Open folder button in Settings > History.
+- Fixed text that was cut off or overlapping in Settings.
+
 ## New in 1.6.0
 - Floating image preview: hover over any image row to see a sharp preview beside Pulp.
 - Accent colour picker: choose a preset accent or any custom colour in Settings > General (updates live).

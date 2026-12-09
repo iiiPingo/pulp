@@ -43,14 +43,25 @@ namespace Pulp
 
         public static long Now => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
+        // dir is a "Pulp Data" folder (DataDir.cs)
         public Store(string dir)
         {
             Dir = dir;
-            ImgDir = Path.Combine(dir, "images");
-            ThumbDir = Path.Combine(dir, "thumbs");
-            Directory.CreateDirectory(ImgDir);
-            Directory.CreateDirectory(ThumbDir);
-            db = new SqliteDb(Path.Combine(dir, "history.db"));
+            DataDir.EnsureLayout(dir);
+            ImgDir = DataDir.ImagesDir(dir);
+            ThumbDir = DataDir.ThumbsDir(dir);
+            db = new SqliteDb(DataDir.DbPath(dir));
+            try { CreateSchema(); }
+            catch { db.Dispose(); throw; }   // let go of the file, so a damaged one can be set aside
+        }
+
+        // true only for a file SQLite itself says is broken, never for "busy" or "access denied"
+        public static bool IsDamaged(Exception ex) =>
+            ex.Message.IndexOf("malformed", StringComparison.OrdinalIgnoreCase) >= 0
+            || ex.Message.IndexOf("not a database", StringComparison.OrdinalIgnoreCase) >= 0;
+
+        void CreateSchema()
+        {
             db.Exec("PRAGMA auto_vacuum=INCREMENTAL");   // only takes effect on a new file
             db.Exec("PRAGMA journal_mode=WAL");
             db.Exec("PRAGMA synchronous=NORMAL");
@@ -83,17 +94,14 @@ namespace Pulp
             db.Exec("CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT)");
         }
 
+        // before moving or switching folders: everything in the -wal goes into the database, then every handle is closed
         public void FlushAndClose()
         {
-            try
+            lock (db.Gate)   // waits for a query running on another thread
             {
-                lock (db.Gate)
-                {
-                    try { db.Exec("PRAGMA wal_checkpoint(TRUNCATE)"); } catch { }
-                }
+                try { db.Exec("PRAGMA wal_checkpoint(TRUNCATE)"); } catch (Exception ex) { Log.Crash(ex); }   // the -wal is moved too, so nothing is lost
+                db.Dispose();
             }
-            catch { }
-            db.Dispose();
         }
 
         public void Dispose() => db.Dispose();
@@ -359,6 +367,7 @@ namespace Pulp
                 foreach (var f in Directory.EnumerateFiles(dir))
                 {
                     string name = Path.GetFileName(f);
+                    if (!DataDir.IsPulpPicture(name)) continue;   // never delete a file Pulp didn't make
                     bool old = (DateTime.Now - File.GetLastWriteTime(f)).TotalMinutes > 5; // don't race a save in progress
                     if (old && (!known.Contains(name) || name.EndsWith(".tmp"))) try { File.Delete(f); } catch { }
                 }

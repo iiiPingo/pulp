@@ -35,7 +35,11 @@ namespace Pulp
                 // so it must exist before anything is created
                 SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
                 App app;
-                try { app = new App(args.Contains("--tray")); }
+                try
+                {
+                    if (!DataStartup.Prepare()) return;   // the user chose Quit at a question about the data folder
+                    app = new App(args.Contains("--tray"));
+                }
                 catch (Exception ex)
                 {
                     Log.Crash(ex);
@@ -48,9 +52,51 @@ namespace Pulp
         }
     }
 
+    // before anything is opened: find the data folder, and move a 1.6 layout into it
+    static class DataStartup
+    {
+        // the user's folder is missing and they chose the default one for this run
+        public static bool UsingFallback;
+
+        public static bool Prepare()
+        {
+            var plan = DataDir.PlanStartup();
+            string root = plan.Root;
+            if (plan.OtherRoot != null)
+            {
+                int pick = ChoiceDialog.Ask(null, "Pulp's data folder setting was changed", root,
+                    "Pulp was using the folder above, but its settings now point to:\n" + plan.OtherRoot + "\n\nThis can happen after restoring a backup. Nothing is deleted either way.",
+                    "Keep using my current folder", "Switch to the other folder", "Quit");
+                if (pick != 0 && pick != 1) return false;
+                if (pick == 1) root = plan.OtherRoot;
+            }
+
+            // a chosen folder that isn't there (unplugged drive, renamed folder) is never silently replaced by an empty one
+            string need = plan.LegacyDir ?? root;
+            while (!DataDir.PathsEqual(root, DataDir.DefaultRoot) && !Directory.Exists(need))
+            {
+                int pick = ChoiceDialog.Ask(null, "Pulp can't find your data folder", need,
+                    "Is the drive plugged in? If you use the default folder for now, Pulp still remembers yours and looks for it next time.",
+                    "Try again", "Use the default folder for now", "Quit");
+                if (pick == 1) { UsingFallback = true; DataDir.Active = DataDir.DefaultRoot; DataDir.EnsureLayout(DataDir.Active); return true; }
+                if (pick != 0) return false;
+            }
+
+            if (plan.LegacyDir != null)
+            {
+                DataDir.MigrateLegacy(plan.LegacyDir, root);
+                DataDir.MigrateLegacyConfig(DataDir.AppDir, root);
+            }
+            DataDir.Active = root;
+            DataDir.EnsureLayout(root);
+            DataDir.SavePointer(root);
+            return true;
+        }
+    }
+
     static class Log
     {
-        public static string Path => System.IO.Path.Combine(Settings.Dir, "crash.log");
+        public static string Path => DataDir.CrashPath(DataDir.Active);
         static readonly object gate = new object();
         public static void Crash(Exception ex)
         {
@@ -59,7 +105,7 @@ namespace Pulp
             {
                 lock (gate)
                 {
-                    Directory.CreateDirectory(Settings.Dir);
+                    Directory.CreateDirectory(System.IO.Path.GetDirectoryName(Path));
                     var fi = new FileInfo(Path);
                     if (fi.Exists && fi.Length > 1024 * 1024) File.Delete(Path); // never let it grow forever
                     File.AppendAllText(Path, "[" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "] " + ex + "\r\n\r\n");
@@ -163,6 +209,7 @@ namespace Pulp
             if (Theme.TryHex(S.Accent, out var savedAccent)) Theme.SetAccent(savedAccent);
             Store = OpenStore();
             Cleaner = LinkCleaner.LoadDefault();
+            if (DataStartup.UsingFallback) S.FirstRun = false;   // not a new install: don't touch Start with Windows
             if (S.FirstRun) { Settings.StartWithWindows = true; S.Save(); }
 
             try { AppIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { AppIcon = SystemIcons.Application; }
@@ -208,21 +255,21 @@ namespace Pulp
             if (!startHidden) Panel.ShowWindow();
         }
 
-        Store OpenStore()
+        Store OpenStore(bool setAsideDamaged = true)
         {
-            string dir = S.EffectiveDataDir;
-            Directory.CreateDirectory(dir);
+            string dir = DataDir.Active;
             try { return new Store(dir); }
             catch (DllNotFoundException) { throw new Exception("Windows' built-in SQLite (winsqlite3.dll) is missing. Pulp needs Windows 10 or 11."); }
-            catch (Exception ex)
+            catch (Exception ex) when (setAsideDamaged && Store.IsDamaged(ex))
             {
-                // a damaged database shouldn't stop the app: set it aside and start a fresh one
+                // a damaged database shouldn't stop the app: set it aside and start a fresh one.
+                // Any other problem (file in use, no access) stops here instead of showing an empty history.
                 Log.Crash(ex);
-                string db = Path.Combine(dir, "history.db");
+                string db = DataDir.DbPath(dir);
                 if (!File.Exists(db)) throw;
-                string stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
+                string broken = Path.Combine(DataDir.HistoryDir(dir), "history.broken-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".db");
                 foreach (var ext in new[] { "", "-wal", "-shm" })
-                    try { if (File.Exists(db + ext)) File.Move(db + ext, Path.Combine(dir, "history.broken-" + stamp + ".db" + ext)); } catch { }
+                    if (File.Exists(db + ext)) File.Move(db + ext, broken + ext);
                 return new Store(dir);
             }
         }
@@ -585,7 +632,7 @@ namespace Pulp
         {
             try
             {
-                string dir = S.EffectiveDataDir;
+                string dir = DataDir.Active;
                 Directory.CreateDirectory(dir);
                 Process.Start("explorer.exe", "\"" + dir + "\"");
             }
@@ -595,11 +642,8 @@ namespace Pulp
         public bool ChangeDataDirectory(IWin32Window owner = null)
         {
             IWin32Window parent = owner ?? (Panel.Visible ? Panel : null);
-            Panel.SuppressHide = true;
-            modal++;
-            string picked;
-            try { picked = FolderPicker.Pick(parent, "Choose Pulp data folder", S.EffectiveDataDir); }
-            finally { modal--; Panel.SuppressHide = false; }
+            string current = DataDir.Active;
+            string picked = Modal(() => FolderPicker.Pick(parent, "Choose where Pulp keeps its data", current));
 
             if (string.IsNullOrWhiteSpace(picked))
             {
@@ -607,18 +651,33 @@ namespace Pulp
                 return false;
             }
 
-            string currentDir = S.EffectiveDataDir;
-            string err = DataDir.ValidateTarget(currentDir, picked);
+            string root, err;
+            DataDir.Found found = null;
+            try
+            {
+                root = DataDir.ResolveRoot(picked);
+                err = DataDir.ValidateTarget(current, root);
+                if (err == null) found = DataDir.FindExisting(picked);
+            }
+            catch (Exception ex) { root = null; err = "That folder can't be used: " + ex.Message; }
             if (err != null)
             {
-                Panel.SuppressHide = true;
-                modal++;
-                try { MessageBox.Show(parent, err, "Change directory", MessageBoxButtons.OK, MessageBoxIcon.Information); }
-                finally { modal--; Panel.SuppressHide = false; }
+                Modal(() => MessageBox.Show(parent, err, "Change folder", MessageBoxButtons.OK, MessageBoxIcon.Information));
                 return false;
             }
 
-            // Pause captures and drain worker so nothing touches Store while moving files
+            var choice = DataDir.Choice.UseExisting;
+            if (found != null)
+            {
+                int pick = Modal(() => ChoiceDialog.Ask(parent, "This folder already has Pulp history", found.DbPath,
+                    "Use existing history switches to it without changing it. Your current history stays where it is now.\n\n"
+                    + "Replace with current history moves yours there. The old one is kept as a .bak file.",
+                    "Use existing history (recommended)", "Replace with current history", "Cancel"));
+                if (pick != 0 && pick != 1) return false;
+                choice = pick == 0 ? DataDir.Choice.UseExisting : DataDir.Choice.Replace;
+            }
+
+            // Pause captures and drain the worker so nothing touches the database while files move
             bool wasPaused = S.Paused;
             S.Paused = true;
             captureTimer.Stop();
@@ -626,30 +685,51 @@ namespace Pulp
             Panel.PrepareStoreSwap();
             Store.FlushAndClose();
 
+            string failed = null;
+            bool moved = false;
+            Store opened = null;
             try
             {
-                DataDir.Migrate(currentDir, picked);
-                string normPicked = DataDir.Normalize(picked);
-                S.DataDir = DataDir.PathsEqual(normPicked, Settings.Dir) ? "" : normPicked;
-                S.Paused = wasPaused;
-                S.Save();
-                Store = OpenStore();
-                Panel.SetStore(Store);
-                settingsForm?.RefreshDataDir();
-                Balloon("Pulp", "Data folder moved to " + S.EffectiveDataDir, ToolTipIcon.None, OpenDataFolder);
-                return true;
+                DataDir.Switch(current, picked, choice);
+                moved = found == null || choice == DataDir.Choice.Replace;
+                DataDir.Active = root;
+                opened = OpenStore(setAsideDamaged: false);
+                DataDir.SavePointer(root);
+                Store = opened;
             }
             catch (Exception ex)
             {
                 Log.Crash(ex);
-                S.Paused = wasPaused;
-                try { Store = OpenStore(); Panel.SetStore(Store); } catch (Exception ex2) { Log.Crash(ex2); }
-                Panel.SuppressHide = true;
-                modal++;
-                try { MessageBox.Show(parent, "Couldn't move the data folder: " + ex.Message + "\n\nYour original files were kept.", "Change directory", MessageBoxButtons.OK, MessageBoxIcon.Error); }
-                finally { modal--; Panel.SuppressHide = false; }
+                failed = ex.Message;
+                opened?.FlushAndClose();
+                // if the history already moved, bring it back, or an empty one would be opened in its old place
+                if (moved && !File.Exists(DataDir.DbPath(current)))
+                    try { DataDir.Move(root, current); }
+                    catch (Exception ex2) { Log.Crash(ex2); current = root; }
+                DataDir.Active = current;
+                try { Store = OpenStore(); DataDir.SavePointer(current); } catch (Exception ex2) { Log.Crash(ex2); }
+            }
+            S.Paused = wasPaused;
+            S.Save();
+            Cleaner = LinkCleaner.LoadDefault();
+            Panel.SetStore(Store);
+            settingsForm?.RefreshDataDir();
+            if (failed != null)
+            {
+                Modal(() => MessageBox.Show(parent, "Couldn't change the data folder: " + failed + "\n\nYour history is still in " + current, "Change folder", MessageBoxButtons.OK, MessageBoxIcon.Error));
                 return false;
             }
+            Balloon("Pulp", (found != null && choice == DataDir.Choice.UseExisting ? "Now using the history in " : "Data folder moved to ") + root, ToolTipIcon.None, OpenDataFolder);
+            return true;
+        }
+
+        // a dialog opened from the panel: the panel stays put while it's up
+        T Modal<T>(Func<T> show)
+        {
+            Panel.SuppressHide = true;
+            modal++;
+            try { return show(); }
+            finally { modal--; Panel.SuppressHide = false; }
         }
 
         public void SetPaused(bool p)
@@ -687,7 +767,7 @@ namespace Pulp
         {
             try
             {
-                Directory.CreateDirectory(Settings.Dir);
+                Directory.CreateDirectory(Path.GetDirectoryName(LinkCleaner.UserRulesPath));
                 File.WriteAllText(LinkCleaner.UserRulesPath, (text ?? "").Replace("\r\n", "\n").Replace("\n", "\r\n"), System.Text.Encoding.UTF8);
             }
             catch (Exception ex) { Log.Crash(ex); }
@@ -835,7 +915,7 @@ namespace Pulp
             menu.Items.Add(Mi("Start with Windows", () => { Settings.StartWithWindows = !Settings.StartWithWindows; }, true, Settings.StartWithWindows, font: fReg));
             menu.Items.Add(Mi("Settings…", () => OpenSettings(), font: fReg));
             menu.Items.Add(Mi("Open data folder", OpenDataFolder, font: fReg));
-            menu.Items.Add(Mi("Change directory…", () => ChangeDataDirectory(), font: fReg));
+            menu.Items.Add(Mi("Change folder…", () => ChangeDataDirectory(), font: fReg));
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(Mi("Clear history…", ClearHistory, font: fReg));
             menu.Items.Add(Mi("Exit", Exit, font: fReg));

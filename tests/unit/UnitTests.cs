@@ -1,5 +1,5 @@
 // Checks that need no real Windows. Windows: dotnet build tests/unit -c Release && tests/unit/bin/Release/net48/PulpTests.exe
-// Linux/macOS: tests/run.sh (Mono). Settings use a temporary file, never %APPDATA%\Pulp.
+// Linux/macOS: tests/run.sh (Mono). Everything runs in temporary folders, never %APPDATA%\Pulp.
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -12,8 +12,12 @@ static class UnitTests
     static int fails;
     static void Check(bool ok, string what) { Console.WriteLine((ok ? "PASS  " : "FAIL  ") + what); if (!ok) fails++; }
 
+    [STAThread]
     static int Main()
     {
+        // nothing here may touch the real %APPDATA%\Pulp
+        string appDir = Path.Combine(Path.GetTempPath(), "PulpTests-appdata-" + Guid.NewGuid().ToString("N"));
+        DataDir.AppDirOverride = appDir;
         FontChecks();
         SettingsChecks();
         FilterChecks();
@@ -25,6 +29,8 @@ static class UnitTests
         MenuAndPillChecks();
         AccentAndHsvChecks();
         DataDirChecks();
+        WindowLayoutChecks();
+        try { if (Directory.Exists(appDir)) Directory.Delete(appDir, true); } catch { }
         Console.WriteLine(fails == 0 ? "All tests passed" : fails + " failed");
         return fails == 0 ? 0 : 1;
     }
@@ -422,69 +428,344 @@ static class UnitTests
         finally { try { File.Delete(tmp); } catch { } }
     }
 
-    // ------------------------------------------------------------ Data directory validation, settings round-trip & migration
+    // ------------------------------------------------------------ the data folder (temporary folders only)
+    static string Temp(string name)
+    {
+        string d = Path.Combine(Path.GetTempPath(), "PulpTests-" + name + "-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(d);
+        return d;
+    }
+
+    // a real history with a name tag and a few made-up copies, closed the way Change folder closes it
+    static void MakeHistory(string root, string tag, int items)
+    {
+        var s = new Store(root);
+        s.SetMeta("tag", tag);
+        for (int i = 0; i < items; i++) s.AddText(tag + " sample " + i, Kind.Text, null, null, "Test");
+        s.FlushAndClose();
+    }
+
+    static string Tag(string root, out long count)
+    {
+        var s = new Store(root);
+        try { count = s.Count(); return s.GetMeta("tag"); }
+        finally { s.FlushAndClose(); }
+    }
+
+    static bool Same(string file, byte[] bytes) => File.Exists(file) && File.ReadAllBytes(file).SequenceEqual(bytes);
+    static string PictureName(char c) => new string(c, 40) + ".png";
+
     static void DataDirChecks()
     {
-        string root = Path.Combine(Path.GetTempPath(), "pulp-datadir-test-" + Guid.NewGuid().ToString("N"));
-        string cur = Path.Combine(root, "current");
-        string nested = Path.Combine(cur, "sub");
-        string dest = Path.Combine(root, "moved");
-        string failDest = Path.Combine(root, "fail-dest");
-        string ini = Path.Combine(root, "settings.ini");
-
+        string t = Temp("data");
+        string appBefore = DataDir.AppDirOverride;
         try
         {
-            Directory.CreateDirectory(cur);
-
-            // Validation rules
-            Check(DataDir.ValidateTarget(cur, "") != null, "DataDir.ValidateTarget rejects empty path");
-            Check(DataDir.ValidateTarget(cur, cur) != null, "DataDir.ValidateTarget blocks same folder");
-            Check(DataDir.ValidateTarget(cur, cur + Path.DirectorySeparatorChar) != null, "DataDir.ValidateTarget blocks same folder with trailing slash");
-            Check(DataDir.ValidateTarget(cur, nested) != null, "DataDir.ValidateTarget blocks nested subfolder");
-            Check(DataDir.ValidateTarget(cur, dest) == null, "DataDir.ValidateTarget allows external sibling folder");
-
-            // datadir= settings round-trip
-            var st = new Settings { DataDir = dest };
-            st.Save(ini);
-            var reloaded = Settings.Load(ini);
-            Check(reloaded.DataDir == dest && reloaded.EffectiveDataDir == dest, "Settings datadir= round-trips cleanly");
-
-            // Create fake data in cur (history.db, images/, thumbs/)
-            Directory.CreateDirectory(Path.Combine(cur, "images"));
-            Directory.CreateDirectory(Path.Combine(cur, "thumbs"));
-            File.WriteAllText(Path.Combine(cur, "history.db"), "fake-sqlite-bytes-12345");
-            File.WriteAllText(Path.Combine(cur, "images", "abc.png"), "fake-image-payload");
-            File.WriteAllText(Path.Combine(cur, "thumbs", "abc.png"), "fake-thumb");
-
-            // Rollback on copy failure keeps source untouched and removes partial destination files
-            bool threw = false;
-            int count = 0;
-            try
-            {
-                DataDir.Migrate(cur, failDest, (src, dst) =>
-                {
-                    if (++count == 2) throw new IOException("simulated disk full");
-                    File.Copy(src, dst, true);
-                });
-            }
-            catch (IOException) { threw = true; }
-            Check(threw, "DataDir.Migrate propagates IO failure");
-            Check(File.Exists(Path.Combine(cur, "history.db")) && File.Exists(Path.Combine(cur, "images", "abc.png")),
-                "DataDir.Migrate rollback preserves all source files");
-            Check(!File.Exists(Path.Combine(failDest, "history.db")), "DataDir.Migrate rollback cleans partial destination files");
-
-            // Clean migration moves all files and removes old copies
-            DataDir.Migrate(cur, dest);
-            Check(File.Exists(Path.Combine(dest, "history.db")) && File.ReadAllText(Path.Combine(dest, "history.db")) == "fake-sqlite-bytes-12345",
-                "DataDir.Migrate moves history.db with exact contents");
-            Check(File.Exists(Path.Combine(dest, "images", "abc.png")) && File.Exists(Path.Combine(dest, "thumbs", "abc.png")),
-                "DataDir.Migrate moves images/ and thumbs/");
-            Check(!File.Exists(Path.Combine(cur, "history.db")) && !File.Exists(Path.Combine(cur, "images", "abc.png")),
-                "DataDir.Migrate removes old files from previous folder after verification");
+            FolderNameChecks(t);
+            SwitchChecks(Path.Combine(t, "switch"));
+            LegacyChecks(Path.Combine(t, "legacy"));
+            PointerChecks(Path.Combine(t, "pointer"));
         }
         finally
         {
-            try { if (Directory.Exists(root)) Directory.Delete(root, true); } catch { }
+            DataDir.AppDirOverride = appBefore;
+            DataDir.Active = null;
+            try { Directory.Delete(t, true); } catch { }
+        }
+    }
+
+    // never Pulp Data\Pulp Data
+    static void FolderNameChecks(string t)
+    {
+        string x = Path.Combine(t, "names");
+        string want = Path.Combine(x, "Pulp Data");
+        Check(DataDir.ResolveRoot(x) == want, "picking a folder uses a Pulp Data folder inside it");
+        Check(DataDir.ResolveRoot(want) == want && DataDir.ResolveRoot(want + "\\") == want, "picking Pulp Data itself does not nest another one");
+        Check(string.Equals(DataDir.ResolveRoot(Path.Combine(x, "pulp data")), want, StringComparison.OrdinalIgnoreCase), "the name check ignores capitals");
+        Check(DataDir.ResolveRoot(Path.Combine(want, "History")) == want && DataDir.ResolveRoot(Path.Combine(want, "Clipboard Images", "Thumbnails")) == want,
+            "picking a folder inside Pulp Data reuses that Pulp Data");
+        Directory.CreateDirectory(want);
+        Check(DataDir.ResolveRoot(x) == want, "picking a folder that already holds Pulp Data reuses it");
+
+        string cur = Path.Combine(t, "current");
+        Check(DataDir.ValidateTarget(cur, "") != null, "an empty path is refused");
+        Check(DataDir.ValidateTarget(cur, cur) != null && DataDir.ValidateTarget(cur, cur + "\\") != null, "the folder already in use is refused");
+        Check(DataDir.ValidateTarget(cur, Path.Combine(cur, "sub")) != null, "a folder inside the current one is refused");
+        Check(DataDir.ValidateTarget(cur, Path.Combine(t, "elsewhere")) == null, "any other folder is fine");
+    }
+
+    // Change folder: moving, and every answer to "this folder already has history"
+    static void SwitchChecks(string t)
+    {
+        DataDir.AppDirOverride = Path.Combine(t, "app");
+        string mine = Path.Combine(t, "a", "Pulp Data");
+        MakeHistory(mine, "mine", 3);
+        File.WriteAllText(Path.Combine(DataDir.ImagesDir(mine), PictureName('a')), "picture");
+        File.WriteAllText(Path.Combine(DataDir.ThumbsDir(mine), PictureName('a')), "thumb");
+        File.WriteAllText(DataDir.SettingsPath(mine), "theme=oled\r\n");
+        Check(File.Exists(DataDir.DbPath(mine)) && File.Exists(Path.Combine(mine, ".pulp-data")), "a data folder has History\\pulp-history.db and the .pulp-data marker");
+        Check(!File.Exists(DataDir.DbPath(mine) + "-wal") || new FileInfo(DataDir.DbPath(mine) + "-wal").Length == 0, "closing puts everything from the -wal into the database");
+
+        // an empty destination: everything moves
+        string pickB = Path.Combine(t, "b");
+        Directory.CreateDirectory(pickB);
+        Check(DataDir.FindExisting(pickB) == null, "an empty folder has no history to ask about");
+        string b = DataDir.Switch(mine, pickB, DataDir.Choice.UseExisting);
+        Check(b == Path.Combine(pickB, "Pulp Data") && Tag(b, out long n) == "mine" && n == 3, "moving takes the whole history to <picked>\\Pulp Data");
+        Check(File.Exists(Path.Combine(DataDir.ImagesDir(b), PictureName('a'))) && File.Exists(Path.Combine(DataDir.ThumbsDir(b), PictureName('a'))) && File.Exists(DataDir.SettingsPath(b)),
+            "pictures, thumbnails and settings move with it");
+        Check(Directory.GetFileSystemEntries(pickB).Length == 1, "nothing is left loose next to Pulp Data");
+        Check(!File.Exists(DataDir.DbPath(mine)), "the old copy is removed once the new one is checked");
+
+        // a destination that already has a history
+        string theirs = Path.Combine(t, "c", "Pulp Data");
+        MakeHistory(theirs, "theirs", 2);
+        File.WriteAllText(Path.Combine(DataDir.ImagesDir(theirs), PictureName('b')), "their picture");
+        byte[] theirBytes = File.ReadAllBytes(DataDir.DbPath(theirs)), myBytes = File.ReadAllBytes(DataDir.DbPath(b));
+        foreach (var pick in new[] { Path.Combine(t, "c"), theirs, DataDir.HistoryDir(theirs) })
+        {
+            var f = DataDir.FindExisting(pick);
+            Check(f != null && f.DbPath == DataDir.DbPath(theirs) && f.LegacyDir == null, "existing history is detected when picking " + pick.Substring(t.Length + 1));
+        }
+        bool refused = false;
+        try { DataDir.Move(b, theirs); } catch (InvalidOperationException) { refused = true; }
+        Check(refused && Same(DataDir.DbPath(theirs), theirBytes), "a move never writes over an existing history");
+
+        Check(DataDir.Switch(b, theirs, DataDir.Choice.Cancel) == null && Same(DataDir.DbPath(theirs), theirBytes) && Same(DataDir.DbPath(b), myBytes),
+            "Cancel changes neither history");
+        Check(DataDir.Switch(b, theirs, DataDir.Choice.UseExisting) == theirs && Same(DataDir.DbPath(theirs), theirBytes) && Same(DataDir.DbPath(b), myBytes),
+            "Use existing history switches without touching either database");
+
+        bool threw = false;
+        try { DataDir.Switch(b, theirs, DataDir.Choice.Replace, (from, to) => { throw new IOException("simulated disk full"); }); }
+        catch (IOException) { threw = true; }
+        Check(threw && Same(DataDir.DbPath(theirs), theirBytes) && Same(DataDir.DbPath(b), myBytes) && File.Exists(Path.Combine(DataDir.ImagesDir(theirs), PictureName('b'))),
+            "a failed Replace puts the other history back and keeps mine");
+
+        Check(DataDir.Switch(b, theirs, DataDir.Choice.Replace) == theirs && Tag(theirs, out n) == "mine" && n == 3, "Replace puts the current history there");
+        var baks = Directory.GetFiles(DataDir.HistoryDir(theirs), "replaced-*.db.bak");
+        Check(baks.Length == 1 && Same(baks[0], theirBytes), "the replaced history is kept as a .bak");
+        Check(Directory.GetDirectories(theirs, "Clipboard Images (replaced *").Any(d => File.Exists(Path.Combine(d, PictureName('b')))), "its pictures are kept with it");
+
+        // a failed move leaves the source as it was
+        string fail = Path.Combine(t, "fail");
+        byte[] before = File.ReadAllBytes(DataDir.DbPath(theirs));
+        int count = 0;
+        threw = false;
+        try { DataDir.Switch(theirs, fail, DataDir.Choice.UseExisting, (from, to) => { if (++count == 2) throw new IOException("simulated disk full"); File.Copy(from, to); }); }
+        catch (IOException) { threw = true; }
+        Check(threw && Same(DataDir.DbPath(theirs), before) && File.Exists(Path.Combine(DataDir.ImagesDir(theirs), PictureName('a'))), "a failed move keeps every source file");
+        Check(!File.Exists(DataDir.DbPath(DataDir.ResolveRoot(fail))), "a failed move leaves no half history behind");
+
+        // clean-up only deletes files Pulp made
+        var store = new Store(theirs);
+        string stray = Path.Combine(store.ImgDir, PictureName('c')), own = Path.Combine(store.ImgDir, "holiday.png");
+        File.WriteAllText(stray, "x"); File.WriteAllText(own, "x");
+        File.SetLastWriteTime(stray, DateTime.Now.AddHours(-1)); File.SetLastWriteTime(own, DateTime.Now.AddHours(-1));
+        store.CleanOrphans();
+        store.FlushAndClose();
+        Check(!File.Exists(stray) && File.Exists(own), "clean-up removes Pulp's leftover pictures and never anyone else's files");
+
+        // only a really damaged file counts as damaged
+        string bad = Path.Combine(t, "bad", "Pulp Data");
+        DataDir.EnsureLayout(bad);
+        File.WriteAllText(DataDir.DbPath(bad), string.Concat(Enumerable.Repeat("this is not a database ", 200)));
+        Exception why = null;
+        try { new Store(bad).FlushAndClose(); } catch (Exception ex) { why = ex; }
+        Check(why != null && Store.IsDamaged(why), "a broken database is recognised (" + (why == null ? "no error" : why.Message) + ")");
+        Check(!Store.IsDamaged(new Exception("database is locked")) && !Store.IsDamaged(new Exception("unable to open database file")) && !Store.IsDamaged(new UnauthorizedAccessException()),
+            "a locked or unreachable database is not treated as broken");
+    }
+
+    // 1.6 kept history.db, images\ and thumbs\ loose in %APPDATA%\Pulp
+    static void LegacyChecks(string t)
+    {
+        string app = Path.Combine(t, "app");
+        DataDir.AppDirOverride = app;
+        Directory.CreateDirectory(Path.Combine(app, "images"));
+        Directory.CreateDirectory(Path.Combine(app, "thumbs"));
+
+        // copy the files while the database is open, so the newest rows are still only in the -wal
+        string donor = Path.Combine(t, "donor", "Pulp Data");
+        var s = new Store(donor);
+        s.SetMeta("tag", "old");
+        for (int i = 0; i < 5; i++) s.AddText("old sample " + i, Kind.Text, null, null, "Test");
+        string oldDb = Path.Combine(app, "history.db");
+        File.Copy(DataDir.DbPath(donor), oldDb);
+        File.Copy(DataDir.DbPath(donor) + "-wal", oldDb + "-wal");
+        s.FlushAndClose();
+        Check(new FileInfo(oldDb + "-wal").Length > 0, "test data: the old history has rows still in its -wal");
+
+        File.WriteAllText(Path.Combine(app, "images", PictureName('d')), "picture");
+        File.WriteAllText(Path.Combine(app, "thumbs", PictureName('d')), "thumb");
+        File.WriteAllText(Path.Combine(app, "images", "holiday.png"), "not Pulp's");
+        File.WriteAllText(Path.Combine(app, "settings.ini"), "theme=oled\r\naccent=#4CA8FF\r\n");
+        File.WriteAllText(Path.Combine(app, "crash.log"), "old log");
+        File.WriteAllText(Path.Combine(app, "link-rules.txt"), "# rules");
+
+        var found = DataDir.FindExisting(app);
+        Check(found != null, "a 1.6 history is detected");
+        var plan = DataDir.PlanStartup();
+        Check(plan.Root == DataDir.DefaultRoot && plan.LegacyDir == app && plan.OtherRoot == null, "first start of the new version plans a move into Pulp Data");
+
+        // a failure half way leaves the old layout as it was
+        string root = plan.Root;
+        int moves = 0;
+        bool threw = false;
+        try { DataDir.MigrateLegacy(app, root, (from, to) => { if (++moves == 2) throw new IOException("simulated"); File.Move(from, to); }); }
+        catch (IOException) { threw = true; }
+        Check(threw && File.Exists(oldDb) && File.Exists(Path.Combine(app, "images", PictureName('d'))) && File.Exists(Path.Combine(app, "thumbs", PictureName('d'))) && !File.Exists(DataDir.DbPath(root)),
+            "a failed migration leaves the old files where they were");
+
+        Check(DataDir.MigrateLegacy(app, root), "migration runs");
+        DataDir.MigrateLegacyConfig(app, root);
+        Check(Tag(root, out long n) == "old" && n == 5, "History\\pulp-history.db has every row, including the ones that were in the -wal (" + n + ")");
+        Check(File.Exists(Path.Combine(root, "Clipboard Images", PictureName('d'))) && File.Exists(Path.Combine(root, "Clipboard Images", "Thumbnails", PictureName('d'))), "pictures are in Clipboard Images");
+        Check(Settings.Load(DataDir.SettingsPath(root)).Accent == "#4CA8FF" && File.Exists(Path.Combine(root, "Config", "pulp-crash.log")) && File.Exists(Path.Combine(root, "Config", "link-rules.txt")),
+            "settings, crash log and link rules are in Config");
+        Check(File.Exists(Path.Combine(root, ".pulp-data")), "the marker file is there");
+        Check(File.Exists(Path.Combine(DataDir.HistoryDir(root), "before-1.7-history.db.bak")), "the old database is kept as a backup");
+        Check(File.Exists(Path.Combine(app, "images", "holiday.png")), "a file Pulp didn't make stays where it was");
+        Check(!File.Exists(oldDb) && !File.Exists(Path.Combine(app, "settings.ini")) && !File.Exists(Path.Combine(app, "crash.log")), "no generic file names are left loose");
+        Check(!DataDir.MigrateLegacy(app, root), "running it again does nothing");
+
+        // the Config paths are what the app really uses
+        DataDir.Active = root;
+        var st = Settings.Load();
+        st.Zoom = 120; st.Save();
+        Check(Settings.Load(Path.Combine(root, "Config", "pulp-settings.ini")).Zoom == 120 && !File.Exists(Path.Combine(app, "settings.ini")), "settings are saved to Config\\pulp-settings.ini");
+        Check(Log.Path == Path.Combine(root, "Config", "pulp-crash.log") && LinkCleaner.UserRulesPath == Path.Combine(root, "Config", "link-rules.txt"), "crash log and link rules paths are in Config");
+        DataDir.Active = null;
+
+        // picking a custom folder that still has the 1.6 layout
+        string custom = Path.Combine(t, "custom");
+        Directory.CreateDirectory(Path.Combine(custom, "images"));
+        Directory.CreateDirectory(Path.Combine(custom, "thumbs"));
+        File.Copy(DataDir.DbPath(donor), Path.Combine(custom, "history.db"));
+        byte[] customBytes = File.ReadAllBytes(Path.Combine(custom, "history.db"));
+        found = DataDir.FindExisting(custom);
+        Check(found != null && found.LegacyDir == custom, "an old-layout history in a picked folder is detected");
+        string cur = Path.Combine(t, "cur", "Pulp Data");
+        MakeHistory(cur, "current", 1);
+        Check(DataDir.Switch(cur, custom, DataDir.Choice.Cancel) == null && Same(Path.Combine(custom, "history.db"), customBytes), "Cancel leaves an old-layout history alone");
+        string used = DataDir.Switch(cur, custom, DataDir.Choice.UseExisting);
+        Check(used == Path.Combine(custom, "Pulp Data") && Tag(used, out n) == "old" && n == 5 && Tag(cur, out n) == "current", "Use existing history opens it from Pulp Data, mine stays");
+
+        // someone else's history.db is not Pulp's
+        string other = Path.Combine(t, "other");
+        Directory.CreateDirectory(other);
+        File.WriteAllText(Path.Combine(other, "history.db"), "another program's file");
+        Check(DataDir.FindExisting(other) == null, "a lone history.db from another program is ignored");
+    }
+
+    // the custom folder survives restores and is never forgotten silently
+    static void PointerChecks(string t)
+    {
+        string app = Path.Combine(t, "app");
+        DataDir.AppDirOverride = app;
+        Directory.CreateDirectory(app);
+        var plan = DataDir.PlanStartup();
+        Check(plan.Root == DataDir.DefaultRoot, "a new install uses %APPDATA%\\Pulp\\Pulp Data");
+
+        // 1.6 with a custom folder
+        string old = Path.Combine(t, "my folder");
+        File.WriteAllText(Path.Combine(app, "settings.ini"), "theme=dark\r\ndatadir=" + old + "\r\n");
+        plan = DataDir.PlanStartup();
+        Check(plan.LegacyDir == old && plan.Root == Path.Combine(old, "Pulp Data"), "a 1.6 custom folder is carried over");
+
+        string custom = Path.Combine(t, "custom", "Pulp Data");
+        MakeHistory(custom, "custom", 1);
+        DataDir.SavePointer(custom);
+        Check(File.Exists(Path.Combine(app, "location.ini")), "the custom folder is saved in location.ini");
+        plan = DataDir.PlanStartup();
+        Check(plan.Root == custom && plan.OtherRoot == null && plan.LegacyDir == null, "next start opens the custom folder");
+
+        // restoring old settings (no datadir=) no longer matters
+        File.WriteAllText(Path.Combine(app, "settings.ini"), "theme=dark\r\n");
+        Check(DataDir.PlanStartup().Root == custom, "restoring an old settings.ini does not move Pulp");
+
+        // a restore that overwrites location.ini: ask
+        File.WriteAllText(Path.Combine(app, "location.ini"), "folder=\r\n");
+        plan = DataDir.PlanStartup();
+        Check(plan.Root == custom && plan.OtherRoot == DataDir.DefaultRoot, "a restored location.ini makes Pulp ask instead of switching");
+        File.Delete(Path.Combine(app, "location.ini"));
+        plan = DataDir.PlanStartup();
+        Check(plan.Root == custom && plan.OtherRoot == null, "a deleted location.ini is not forgotten");
+
+        // an unplugged drive: the plan still names the folder, nothing is created there
+        string gone = Path.Combine(t, "unplugged", "Pulp Data");
+        DataDir.SavePointer(gone);
+        Check(DataDir.PlanStartup().Root == gone && !Directory.Exists(gone), "a missing folder is still remembered");
+
+        DataDir.SavePointer(DataDir.DefaultRoot);
+        Check(DataDir.ReadPointer(DataDir.PointerPath) == "" && DataDir.PlanStartup().Root == DataDir.DefaultRoot, "going back to the default folder is saved too");
+    }
+
+    // ------------------------------------------------------------ Settings and the question dialog: nothing overlaps at 100% to 150%
+    static void WindowLayoutChecks()
+    {
+        string t = Temp("ui");
+        Store store = null;
+        try
+        {
+            DataDir.AppDirOverride = t;
+            DataDir.Active = Path.Combine(t, "a rather long folder name for a clipboard history", "Pulp Data");
+            store = new Store(DataDir.Active);
+            const System.Reflection.BindingFlags F = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic;
+            var app = (App)System.Runtime.Serialization.FormatterServices.GetUninitializedObject(typeof(App));
+            typeof(App).GetField("S", F).SetValue(app, new Settings());
+            typeof(App).GetField("Store", F)?.SetValue(app, store);
+            typeof(App).GetField("<Store>k__BackingField", F)?.SetValue(app, store);
+
+            using (var form = new SettingsForm(app, "History"))
+                foreach (float scale in new[] { 1f, 1.25f, 1.5f })
+                {
+                    form.Rescale(scale, null);
+                    var cards = All(form).OfType<SettingsCard>().ToList();
+                    var problems = cards.SelectMany(c => Problems(c.Controls.Cast<System.Windows.Forms.Control>(), c.ClientSize)).ToList();
+                    foreach (var page in cards.Select(c => c.Parent).Distinct())   // titles, subtitles and cards (pages scroll down)
+                        problems.AddRange(Problems(page.Controls.Cast<System.Windows.Forms.Control>(), new Size(page.Width, int.MaxValue)));
+                    Check(cards.Count >= 10 && problems.Count == 0, "Settings at " + (int)(scale * 100) + "%: nothing overlaps, everything is inside its card and all text fits" + (problems.Count > 0 ? " (" + string.Join("; ", problems) + ")" : ""));
+                    Check(All(form).OfType<FlatBtn>().Any(b => b.Text == "Open folder") && All(form).OfType<PathLabel>().Any(l => l.Text == DataDir.Active),
+                        "Settings > History shows the data folder and an Open folder button");
+                }
+
+            foreach (float scale in new[] { 1f, 1.25f, 1.5f })
+                using (var d = new ChoiceDialog(scale, "This folder already has Pulp history", DataDir.DbPath(DataDir.Active),
+                    "Use existing history switches to it without changing it. Your current history stays where it is now.\n\nReplace with current history moves yours there. The old one is kept as a .bak file.",
+                    "Use existing history (recommended)", "Replace with current history", "Cancel"))
+                {
+                    var problems = Problems(d.Controls.Cast<System.Windows.Forms.Control>(), d.ClientSize).ToList();
+                    Check(problems.Count == 0 && d.Controls.OfType<FlatBtn>().Count() == 3 && d.Choice == -1, "question dialog at " + (int)(scale * 100) + "%: three buttons, nothing overlaps" + (problems.Count > 0 ? " (" + string.Join("; ", problems) + ")" : ""));
+                }
+        }
+        finally
+        {
+            store?.FlushAndClose();
+            DataDir.Active = null;
+            try { Directory.Delete(t, true); } catch { }
+        }
+    }
+
+    static IEnumerable<System.Windows.Forms.Control> All(System.Windows.Forms.Control c) =>
+        c.Controls.Cast<System.Windows.Forms.Control>().SelectMany(x => new[] { x }.Concat(All(x)));
+
+    static IEnumerable<string> Problems(IEnumerable<System.Windows.Forms.Control> controls, Size area)
+    {
+        var list = controls.ToList();
+        const System.Windows.Forms.TextFormatFlags Wrap = System.Windows.Forms.TextFormatFlags.WordBreak | System.Windows.Forms.TextFormatFlags.NoPrefix | System.Windows.Forms.TextFormatFlags.NoPadding;
+        for (int i = 0; i < list.Count; i++)
+        {
+            var a = list[i];
+            string name = a.GetType().Name + " '" + (a.Text.Length > 24 ? a.Text.Substring(0, 24) : a.Text) + "'";
+            if (a.Left < 0 || a.Top < 0 || a.Right > area.Width || a.Bottom > area.Height) yield return name + " leaves its box " + a.Bounds + " in " + area;
+            for (int j = i + 1; j < list.Count; j++)
+                if (a.Bounds.IntersectsWith(list[j].Bounds)) yield return name + " overlaps " + list[j].GetType().Name + " '" + list[j].Text + "'";
+            if (a is FlatBtn && System.Windows.Forms.TextRenderer.MeasureText(a.Text, a.Font, Size.Empty, System.Windows.Forms.TextFormatFlags.NoPadding).Width > a.Width)
+                yield return name + " text is wider than the button";
+            if (a is System.Windows.Forms.Label && !(a is PathLabel) && !a.AutoSize && a.Text.Length > 0
+                && System.Windows.Forms.TextRenderer.MeasureText(a.Text, a.Font, new Size(a.Width, int.MaxValue), Wrap).Height > a.Height + 1)
+                yield return name + " text does not fit (needs " + System.Windows.Forms.TextRenderer.MeasureText(a.Text, a.Font, new Size(a.Width, int.MaxValue), Wrap) + ", has " + a.Size + ")";
         }
     }
 }

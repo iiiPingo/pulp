@@ -664,7 +664,7 @@ namespace Pulp
         public void RefreshDataDir()
         {
             if (dataDirLabel != null && !dataDirLabel.IsDisposed)
-                dataDirLabel.Text = app.S.EffectiveDataDir;
+                dataDirLabel.Text = DataDir.Active;
             UpdateUsage();
         }
 
@@ -696,8 +696,8 @@ namespace Pulp
             p.Controls.Add(new CrispLabel { Text = title, Font = fTitle, ForeColor = Theme.Text, AutoSize = true, Location = new Point(0, 0), BackColor = Theme.Bg });
             if (subtitle != null)
             {
-                p.Controls.Add(new CrispLabel { Text = subtitle, Font = fSmall, ForeColor = Theme.Sub, AutoSize = false, Size = new Size(c.Width - S(4), S(34)), Location = new Point(0, S(32)), BackColor = Theme.Bg });
-                y = S(72);
+                p.Controls.Add(new CrispLabel { Text = subtitle, Font = fSmall, ForeColor = Theme.Sub, AutoSize = false, Size = new Size(c.Width - S(4), S(40)), Location = new Point(0, S(32)), BackColor = Theme.Bg });
+                y = S(78);
             }
             else y = S(38);
             Controls.Add(p);
@@ -792,7 +792,7 @@ namespace Pulp
 
             tSmoothUi = AddToggle(cApp, "Smooth UI", S(136), app.S.SmoothUi);
             tSmoothUi.Changed += () => app.SetSmoothUi(tSmoothUi.On);
-            Lbl(cApp, "Smooth animations and scrolling. Turn off for lower CPU use.", S(164), Theme.Dim, fSmall, x: 68, h: S(18));
+            Lbl(cApp, "Smooth animations and scrolling. Turn off for lower CPU use.", S(164), Theme.Dim, fSmall, x: 68, h: S(20));
             y += cApp.Height + S(12);
 
             // Card 2: Shortcut & startup
@@ -806,7 +806,7 @@ namespace Pulp
             hb.BackColor = Theme.Field;
             hb.Cursor = Cursors.Hand;
             hb.Text = pendingHotkey.ToString();
-            var hint = Lbl(cKey, "Click the box, then press the new shortcut (Ctrl, Alt or Win + key).", S(66), Theme.Dim, fSmall, x: 218, w: cKey.Width - S(234), h: S(34));
+            var hint = Lbl(cKey, "Click the box, then press the new shortcut (Ctrl, Alt or Win + key).", S(60), Theme.Dim, fSmall, x: 218, w: cKey.Width - S(234), h: S(40));
             hb.GotFocus += (o, e) => { if (!hotkeySuspended) { app.SuspendHotkey(); hotkeySuspended = true; } hint.Text = "Press the shortcut now… (Esc to cancel)"; hint.ForeColor = Theme.AccentText; };
             hb.LostFocus += (o, e) => { if (hotkeySuspended) { app.ResumeHotkey(); hotkeySuspended = false; } hint.Text = "Click the box, then press the new shortcut (Ctrl, Alt or Win + key)."; hint.ForeColor = Theme.Dim; };
             hb.PreviewKeyDown += (o, e) => e.IsInputKey = true;
@@ -827,16 +827,16 @@ namespace Pulp
             y += cKey.Height + S(12);
 
             // Card 3: Pasting
-            var cPaste = AddCard(p, "Pasting", y, S(126));
+            var cPaste = AddCard(p, "Pasting", y, S(128));
             tPaste = AddToggle(cPaste, "Paste automatically when I press Enter", S(40), app.S.PasteOnEnter);
-            Lbl(cPaste, "Off: Enter only copies, and you paste with Ctrl+V yourself.", S(67), Theme.Dim, fSmall, x: 68, h: S(18));
-            tHide = AddToggle(cPaste, "Hide Pulp after pasting", S(90), app.S.HideAfterPaste);
+            Lbl(cPaste, "Off: Enter only copies, and you paste with Ctrl+V yourself.", S(68), Theme.Dim, fSmall, x: 68, h: S(20));
+            tHide = AddToggle(cPaste, "Hide Pulp after pasting", S(92), app.S.HideAfterPaste);
             y += cPaste.Height + S(12);
 
             // Card 4: Windows clipboard
-            var cWin = AddCard(p, "Windows clipboard history (Win+V)", y, S(114));
-            Lbl(cWin, "Pulp leaves Win+V alone. If you only want Pulp, turn off \"Clipboard history\" in Windows Settings > System > Clipboard.", S(38), Theme.Sub, fSmall, h: S(32));
-            Btn(cWin, "Open Windows clipboard settings", S(16), S(72), S(240), () => { try { Process.Start(new ProcessStartInfo("ms-settings:clipboard") { UseShellExecute = true }); } catch { } });
+            var cWin = AddCard(p, "Windows clipboard history (Win+V)", y, S(128));
+            Lbl(cWin, "Pulp leaves Win+V alone. If you only want Pulp, turn off \"Clipboard history\" in Windows Settings > System > Clipboard.", S(38), Theme.Sub, fSmall, h: S(40));
+            Btn(cWin, "Open Windows clipboard settings", S(16), S(84), S(280), () => { try { Process.Start(new ProcessStartInfo("ms-settings:clipboard") { UseShellExecute = true }); } catch { } });
         }
 
         void BuildHistory()
@@ -844,25 +844,27 @@ namespace Pulp
             var p = NewPage("History", "Pinned items are never removed. Lowering a limit removes the oldest unpinned items when you save.", out int y);
 
             // Card 1: Limits
-            var cLim = AddCard(p, "History limits", y, S(148));
+            var cLim = AddCard(p, "History limits", y, S(168));
             maxItems = LabeledNumber(cLim, "Keep up to", "text, link and file items", S(40), app.S.MaxItems);
             keepFmt = LabeledNumber(cLim, "Keep formatting for the newest", "items", S(82), app.S.KeepFormatting);
-            Lbl(cLim, "Bold, colours and links are kept when those items are pasted. Older items paste as plain text.", S(118), Theme.Dim, fSmall, h: S(20));
+            Lbl(cLim, "Bold, colours and links are kept when those items are pasted. Older items paste as plain text.", S(118), Theme.Dim, fSmall, h: S(40));
             y += cLim.Height + S(12);
 
             // Card 2: Images
             var cImg = AddCard(p, "Images", y, S(140));
             tImages = AddToggle(cImg, "Keep screenshots and images", S(40), app.S.SaveImages);
             imageCap = LabeledNumber(cImg, "Image storage limit", "MB", S(74), app.S.ImageCapMB);
-            imageUsage = Lbl(cImg, "", S(112), Theme.Dim, fSmall, h: S(18));
+            imageUsage = Lbl(cImg, "", S(112), Theme.Dim, fSmall, h: S(20));
             y += cImg.Height + S(12);
 
             // Card 3: Data folder & cleanup
-            var cData = AddCard(p, "Data folder", y, S(116));
-            dataDirLabel = Lbl(cData, app.S.EffectiveDataDir, S(38), Theme.Sub, fSmall, h: S(22));
-            Btn(cData, "Change directory…", S(16), S(68), S(148), () => { if (app.ChangeDataDirectory(this)) RefreshDataDir(); });
-            Btn(cData, "Open data folder", S(172), S(68), S(140), app.OpenDataFolder);
-            var clear = Btn(cData, "Clear history…", S(320), S(68), S(130), () => { app.ClearHistoryFrom(this); UpdateUsage(); });
+            var cData = AddCard(p, "Data folder", y, S(138));
+            dataDirLabel = new PathLabel { Text = DataDir.Active, Font = fSmall, ForeColor = Theme.Text, BackColor = cData.BackColor, Location = new Point(S(16), S(38)), Size = new Size(cData.Width - S(32), S(20)) };
+            cData.Controls.Add(dataDirLabel);
+            Lbl(cData, "Inside: History, Clipboard Images and Config.", S(62), Theme.Dim, fSmall, h: S(20));
+            Btn(cData, "Open folder", S(16), S(90), S(120), app.OpenDataFolder);
+            Btn(cData, "Change folder…", S(144), S(90), S(140), () => { if (app.ChangeDataDirectory(this)) RefreshDataDir(); });
+            var clear = Btn(cData, "Clear history…", S(292), S(90), S(130), () => { app.ClearHistoryFrom(this); UpdateUsage(); });
             clear.Danger = true;
             UpdateUsage();
         }
@@ -882,16 +884,16 @@ namespace Pulp
             var p = NewPage("Link cleaner", null, out int y);
 
             // Card 1: Toggle
-            var cTog = AddCard(p, "Link cleaning", y, S(94));
+            var cTog = AddCard(p, "Link cleaning", y, S(116));
             tClean = AddToggle(cTog, "Clean links when I copy them", S(38), app.S.CleanLinks);
-            Lbl(cTog, "Removes tracking, shortens Amazon and noon product links, unwraps redirect links.", S(65), Theme.Dim, fSmall, x: 68, h: S(18));
+            Lbl(cTog, "Removes tracking, shortens Amazon and noon product links, unwraps redirect links.", S(67), Theme.Dim, fSmall, x: 68, h: S(40));
             y += cTog.Height + S(12);
 
             // Card 2: Rules
             var cRules = AddCard(p, "Rules", y, S(268));
             rulesMine = Btn(cRules, "Your rules", S(16), S(38), S(106), () => ShowRules(false));
             rulesBuiltIn = Btn(cRules, "Built-in rules", S(128), S(38), S(116), () => ShowRules(true));
-            Lbl(cRules, "Saved in link-rules.txt", S(45), Theme.Dim, fSmall, x: 256, w: cRules.Width - S(272));
+            Lbl(cRules, "Saved in Config\\link-rules.txt", S(45), Theme.Dim, fSmall, x: 256, w: cRules.Width - S(272));
             if (userRulesText == null)
             {
                 try { userRulesText = File.Exists(LinkCleaner.UserRulesPath) ? File.ReadAllText(LinkCleaner.UserRulesPath, Encoding.UTF8) : LinkCleaner.UserTemplate; }
@@ -900,14 +902,14 @@ namespace Pulp
             rules = Box(cRules, S(16), S(78), cRules.Width - S(32), S(156), true, true);
             rules.Box.Text = Crlf(userRulesText);
             rules.Box.TextChanged += (o, e) => { if (!showingBuiltIn) { userRulesText = rules.Box.Text; CheckRules(); } };
-            rulesErrors = Lbl(cRules, "", S(240), Theme.Red, fSmall, h: S(18));
+            rulesErrors = Lbl(cRules, "", S(240), Theme.Red, fSmall, h: S(20));
             y += cRules.Height + S(12);
 
             // Card 3: Try a link
             var cTry = AddCard(p, "Try a link", y, S(124));
             tryLink = Box(cTry, S(16), S(38), cTry.Width - S(32), S(32));
             tryLink.Box.TextChanged += (o, e) => TryLink();
-            tryResult = Lbl(cTry, "Paste a link to see what Pulp would do with it.", S(76), Theme.Dim, fSmall, h: S(38));
+            tryResult = Lbl(cTry, "Paste a link to see what Pulp would do with it.", S(76), Theme.Dim, fSmall, h: S(40));
             ShowRules(false);
         }
 
