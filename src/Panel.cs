@@ -18,7 +18,7 @@ namespace Pulp
         float dpi;              // this window's monitor scale (1 = 100%), follows the window between monitors
         float s;                // monitor scale x zoom: every size goes through S()
         readonly CrispTextBox search;
-        Font fTitle, fTitleAr, fMeta, fChip, fChipSel, fSearch, fSearchAr, fIcon, fIconSmall, fIconRow;
+        Font fTitle, fTitleAr, fMeta, fChip, fChipSel, fSearch, fSearchAr, fFooter, fEmpty, fIcon, fIconSmall, fIconRow;
         long zoomNoteUntil;     // footer shows "Zoom 110%" until this tick
         readonly List<Hit> hits = new List<Hit>();
         readonly Timer searchTimer;
@@ -83,6 +83,7 @@ namespace Pulp
         IntPtr targetNameFor;
         DateTime lastDeactivated = DateTime.MinValue;
         public bool AllowClose;
+        readonly WindowIcon winIcon = new WindowIcon();
         bool placing;           // moving to the saved place: a DPI change then keeps the saved size
 
         public PulpPanel(App a)
@@ -95,7 +96,7 @@ namespace Pulp
             AutoScaleMode = AutoScaleMode.None;
             BackColor = Theme.Bg;
             Text = "Pulp";
-            Icon = app.AppIcon;
+            winIcon.Apply(this, app.AppIcon);
             KeyPreview = false;
             TopMost = app.S.KeepOnTop;
             SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
@@ -109,7 +110,7 @@ namespace Pulp
             thumbs = new ThumbCache(app.Store, 48, () => { if (Visible) Invalidate(); });
             preview = new ImagePreviewPopup(app.Store);
 
-            search = new CrispTextBox { BorderStyle = BorderStyle.None, BackColor = Theme.Field, ForeColor = Theme.Text };
+            search = new CrispTextBox { AutoSize = false, BorderStyle = BorderStyle.None, BackColor = Theme.Field, ForeColor = Theme.Text };
             MakeFonts();
             TextInputs.Attach(search);
             search.KeyDown += SearchKeyDown;
@@ -147,6 +148,7 @@ namespace Pulp
             search.BackColor = Theme.Field;
             search.ForeColor = Theme.Text;
             if (IsHandleCreated) Theme.ApplyTitleBar(Handle, Theme.Bg, Theme.Border);
+            winIcon.Apply(this, app.AppIcon);
             Invalidate(true);
         }
 
@@ -167,13 +169,17 @@ namespace Pulp
 
         void MakeFonts()
         {
+            // clipboard content: Inter + Noto Sans Arabic
             fTitle = Theme.Ui(Weight.SemiBold, TitlePt, s);
             fTitleAr = Theme.UiArabic(Weight.SemiBold, TitlePt, s);
             fMeta = Theme.Ui(Weight.Medium, MetaPt, s);
+            // the app's own words: Lexend (Arabic typed in the search box switches to Noto)
             fChip = Theme.Lexend(Weight.Medium, ChipPt, s);
             fChipSel = Theme.Lexend(Weight.Bold, ChipPt, s);
-            fSearch = Theme.Ui(Weight.Medium, SearchPt, s);
+            fSearch = Theme.Lexend(Weight.Medium, SearchPt, s);
             fSearchAr = Theme.UiArabic(Weight.Medium, SearchPt, s);
+            fFooter = Theme.Lexend(Weight.Medium, MetaPt, s);
+            fEmpty = Theme.Lexend(Weight.Bold, TitlePt, s);
             fIcon = Theme.Icon(11.5f, s);
             fIconSmall = Theme.Icon(10f, s);
             fIconRow = Theme.Icon(14f, s);
@@ -181,7 +187,7 @@ namespace Pulp
             ApplySearchFont();   // fonts are shared and cached: never disposed here
         }
 
-        // switch between bundled Inter and Noto Sans Arabic so Arabic search text matches the clips
+        // switch between Lexend and Noto Sans Arabic, so Arabic search text matches the clips
         void ApplySearchFont()
         {
             if (search == null) return;
@@ -285,7 +291,8 @@ namespace Pulp
             search.HorizontalMargin = m;
             int x = f.X + S(40) - m;
             int rightPad = search.TextLength > 0 ? S(34) : S(12);
-            var bounds = new Rectangle(x, f.Y + (f.Height - search.PreferredHeight) / 2, Math.Max(S(20), f.Right - x - rightPad + m), search.PreferredHeight);
+            int h = Math.Min(f.Height - S(4), CrispTextBox.LineHeight(search.Font));
+            var bounds = new Rectangle(x, f.Y + (f.Height - h) / 2, Math.Max(S(20), f.Right - x - rightPad + m), h);
             if (search.Bounds != bounds) search.Bounds = bounds;
             search.ApplyMargins();
         }
@@ -495,6 +502,7 @@ namespace Pulp
                 tip?.Dispose();
             }
             base.Dispose(disposing);
+            if (disposing) winIcon.Dispose();
         }
 
         // a new capture or a change from elsewhere
@@ -685,8 +693,8 @@ namespace Pulp
                 string head = query.Length > 0 ? "No matches" : filter != 0 ? "No " + FilterNames[filter].ToLowerInvariant() + " yet" : app.S.Paused ? "Recording is paused" : "Nothing copied yet";
                 string sub = query.Length > 0 ? "Try fewer words" + (filter != 0 ? ", or switch back to All" : "") : filter == 5 ? "Pin anything with Ctrl+P" : "Copy some text, a link, files or a screenshot";
                 int ey = lr.Y + Math.Min(S(150), lr.Height / 3);
-                TextRenderer.DrawText(g, head, fTitle, new Rectangle(0, ey, W, S(28)), Theme.Text, C);
-                TextRenderer.DrawText(g, sub, fMeta, new Rectangle(0, ey + S(30), W, S(24)), Theme.Sub, C);
+                TextRenderer.DrawText(g, head, fEmpty, new Rectangle(0, ey, W, S(28)), Theme.Text, C);
+                TextRenderer.DrawText(g, sub, fFooter, new Rectangle(0, ey + S(30), W, S(24)), Theme.Sub, C);
             }
             else
             {
@@ -696,6 +704,7 @@ namespace Pulp
                 {
                     var hr = new RectangleF(S(10), rowHoverY, W - S(20), rowHoverH);
                     Surface.FillHoverPill(g, hr, S(12), rowHoverAlpha);
+                    Surface.FillAccentHover(g, hr, S(12), rowHoverAlpha * 0.35f);
                 }
                 for (int i = 0; i < rows.Count; i++)
                 {
@@ -709,7 +718,7 @@ namespace Pulp
                 {
                     var t = ThumbRect();
                     float tw = S(4) + (S(7) - S(4)) * sbExpand;
-                    var baseC = sbDrag || sbHover ? Theme.Sub : Theme.ScrollThumb;
+                    var baseC = sbDrag || sbHover ? Theme.AccentText : Theme.ScrollThumb;
                     int a = Math.Max(0, Math.Min(255, (int)Math.Round(sbAlpha * (sbDrag || sbHover ? 225 : 175))));
                     Theme.Fill(g, new RectangleF(W - S(4) - tw, t.Y, tw, t.Height), Color.FromArgb(a, baseC), tw / 2f);
                 }
@@ -744,7 +753,7 @@ namespace Pulp
             {
                 var cr = SearchClearRect;
                 bool chov = hover == "search:clear";
-                if (chov) Surface.FillHoverPill(g, cr, cr.Height / 2f, 1.4f);
+                if (chov) Surface.FillAccentHover(g, cr, cr.Height / 2f, 1.4f);
                 DrawClearGlyph(g, cr, chov ? Theme.Text : Theme.Sub);
                 AddHit(cr, "search:clear", () => { search.Clear(); search.Focus(); });
             }
@@ -755,7 +764,7 @@ namespace Pulp
             var mbDraw = new RectangleF(mb.X + pressInset, mb.Y + pressInset, mb.Width - pressInset * 2f, mb.Height - pressInset * 2f);
             if (hover == "menu" || menuDown)
             {
-                Surface.FillHoverPill(g, mbDraw, S(11), menuDown ? 1.5f : 1.15f);
+                Surface.FillAccentHover(g, mbDraw, S(11), menuDown ? 1.6f : 1.15f);
                 Surface.DrawSpecularRim(g, mbDraw, S(11), s, Theme.HoverRimTop, Theme.HoverRimBot);
             }
             TextRenderer.DrawText(g, Theme.GMore, fIcon, Rectangle.Round(mbDraw), hover == "menu" || menuDown ? Theme.Text : Theme.Sub, C);
@@ -784,7 +793,7 @@ namespace Pulp
                 {
                     string key = "chip:" + i;
                     if (i != filter && hover == key)
-                        Surface.FillHoverPill(g, chips.Chips[i], chips.Chips[i].Height / 2f, 1.15f);
+                        Surface.FillAccentHover(g, chips.Chips[i], chips.Chips[i].Height / 2f, 1.15f);
                 }
 
                 // Gliding active accent pill
@@ -807,7 +816,7 @@ namespace Pulp
             var ob = OnTopButton;
             bool top = app.S.KeepOnTop;
             if (top) Surface.FillAccentPill(g, ob, S(9), s, hover == "ontop");
-            else if (hover == "ontop") Surface.FillHoverPill(g, ob, S(9), 1.15f);
+            else if (hover == "ontop") Surface.FillAccentHover(g, ob, S(9), 1.15f);
             float ib = S(16);
             Theme.DrawOnTopIcon(g, new RectangleF(ob.X + (ob.Width - ib) / 2f, ob.Y + (ob.Height - ib) / 2f, ib, ib),
                 top ? Theme.Ink : hover == "ontop" ? Theme.Text : Theme.Sub, s);
@@ -818,7 +827,7 @@ namespace Pulp
             string left = app.S.Paused ? "Paused · not recording" : Filtering ? rows.Count + (more ? "+" : "") + " found" : count.ToString("N0") + (count == 1 ? " item" : " items");
             bool zoomNote = DateTime.UtcNow.Ticks < zoomNoteUntil;
             if (zoomNote) left = "Zoom " + app.S.Zoom + "%" + (app.S.Zoom == Zoom.Normal ? "" : "  ·  Ctrl+0 to reset");
-            TextRenderer.DrawText(g, left, fMeta, fr, zoomNote || app.S.Paused ? Theme.AccentText : Theme.Sub, L);
+            TextRenderer.DrawText(g, left, fFooter, fr, zoomNote || app.S.Paused ? Theme.AccentText : Theme.Sub, L);
         }
 
         void DrawClearGlyph(Graphics g, Rectangle r, Color c)
@@ -888,8 +897,9 @@ namespace Pulp
                 {
                     var br = new Rectangle(bx, by, bw, bw);
                     string key = actPrefix + a.Item2;
-                    if (hover == key) Theme.Fill(g, br, Theme.CardHover, S(8));
-                    Color c = a.Item2 == "pin" && it.Pinned ? Theme.AccentText : hover == key ? Theme.Text : Theme.Sub;
+                    if (hover == key) Surface.FillAccentHover(g, br, S(8), 1.7f);
+                    // undo (a cleaned link), a set pin and whatever is under the mouse are in the accent colour
+                    Color c = hover == key || a.Item2 == "orig" || (a.Item2 == "pin" && it.Pinned) ? Theme.AccentText : Theme.Sub;
                     TextRenderer.DrawText(g, a.Item1, fIconSmall, br, c, C);
                     AddHit(Rectangle.Intersect(br, clip), key, a.Item3, null, it);
                     bx += bw;

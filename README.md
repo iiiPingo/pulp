@@ -9,6 +9,8 @@
 - Everything is in one `Pulp Data` folder with `History`, `Clipboard Images` and `Config` inside. Your old history is moved there automatically.
 - New Open folder button in Settings > History.
 - Fixed text that was cut off or overlapping in Settings.
+- The accent colour now changes everything right away, including the logo and the window icon.
+- The search box, footer and tooltips use the same font as the rest of the app.
 
 ## New in 1.6.0
 - Floating image preview: hover over any image row to see a sharp preview beside Pulp.

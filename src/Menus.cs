@@ -206,7 +206,7 @@ namespace Pulp
             {
                 int padX = (int)Math.Round(6 * sc);
                 var pill = new RectangleF(padX, owner.HoverPillY, Math.Max(4f, e.AffectedBounds.Width - padX * 2f), owner.HoverPillH);
-                Surface.FillHoverPill(g, pill, 7f * sc, owner.HoverPillAlpha);
+                Surface.FillAccentHover(g, pill, 7f * sc, owner.HoverPillAlpha * 1.15f);
             }
         }
 

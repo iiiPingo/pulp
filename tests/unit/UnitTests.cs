@@ -30,6 +30,8 @@ static class UnitTests
         AccentAndHsvChecks();
         DataDirChecks();
         WindowLayoutChecks();
+        FontScopeChecks();
+        AccentChecks();
         try { if (Directory.Exists(appDir)) Directory.Delete(appDir, true); } catch { }
         Console.WriteLine(fails == 0 ? "All tests passed" : fails + " failed");
         return fails == 0 ? 0 : 1;
@@ -711,11 +713,7 @@ static class UnitTests
             DataDir.AppDirOverride = t;
             DataDir.Active = Path.Combine(t, "a rather long folder name for a clipboard history", "Pulp Data");
             store = new Store(DataDir.Active);
-            const System.Reflection.BindingFlags F = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic;
-            var app = (App)System.Runtime.Serialization.FormatterServices.GetUninitializedObject(typeof(App));
-            typeof(App).GetField("S", F).SetValue(app, new Settings());
-            typeof(App).GetField("Store", F)?.SetValue(app, store);
-            typeof(App).GetField("<Store>k__BackingField", F)?.SetValue(app, store);
+            var app = FakeApp(store);
 
             using (var form = new SettingsForm(app, "History"))
                 foreach (float scale in new[] { 1f, 1.25f, 1.5f })
@@ -767,5 +765,201 @@ static class UnitTests
                 && System.Windows.Forms.TextRenderer.MeasureText(a.Text, a.Font, new Size(a.Width, int.MaxValue), Wrap).Height > a.Height + 1)
                 yield return name + " text does not fit (needs " + System.Windows.Forms.TextRenderer.MeasureText(a.Text, a.Font, new Size(a.Width, int.MaxValue), Wrap) + ", has " + a.Size + ")";
         }
+    }
+
+    const System.Reflection.BindingFlags Private = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic;
+
+    // an App made without its constructor: no tray, hotkey, clipboard or real settings
+    static App FakeApp(Store store)
+    {
+        var app = (App)System.Runtime.Serialization.FormatterServices.GetUninitializedObject(typeof(App));
+        typeof(App).GetField("S", Private).SetValue(app, new Settings());
+        typeof(App).GetField("Store", Private)?.SetValue(app, store);
+        typeof(App).GetField("<Store>k__BackingField", Private)?.SetValue(app, store);
+        typeof(App).GetField("AppIcon", Private).SetValue(app, SystemIcons.Application);
+        return app;
+    }
+
+    static T Field<T>(object o, string name) => (T)o.GetType().GetField(name, Private).GetValue(o);
+
+    // the repository folder, found from where the test exe is
+    static string Repo()
+    {
+        for (var d = new DirectoryInfo(AppDomain.CurrentDomain.BaseDirectory); d != null; d = d.Parent)
+            if (File.Exists(Path.Combine(d.FullName, "src", "Theme.cs"))) return d.FullName;
+        return null;
+    }
+
+    static void WithWindows(string name, Action<App, PulpPanel> run)
+    {
+        string t = Temp(name);
+        Store store = null;
+        try
+        {
+            DataDir.AppDirOverride = t;
+            DataDir.Active = Path.Combine(t, "Pulp Data");
+            store = new Store(DataDir.Active);
+            var app = FakeApp(store);
+            using (var panel = new PulpPanel(app)) run(app, panel);
+        }
+        finally
+        {
+            store?.FlushAndClose();
+            DataDir.Active = null;
+            try { Directory.Delete(t, true); } catch { }
+        }
+    }
+
+    // ------------------------------------------------------------ Lexend for the app, Inter / Noto for what was copied
+    static void FontScopeChecks()
+    {
+        Motion.Headless = true;
+        WithWindows("fonts", (app, panel) =>
+        {
+            Func<string, string> face = n => Field<Font>(panel, n).Name;
+            foreach (var n in new[] { "fSearch", "fChip", "fChipSel", "fFooter", "fEmpty" })
+                Check(face(n).StartsWith("Lexend"), "the app's own text is Lexend: " + n + " (" + face(n) + ")");
+            foreach (var n in new[] { "fTitle", "fMeta" })
+                Check(face(n).StartsWith("Inter"), "clipboard content is Inter: " + n + " (" + face(n) + ")");
+            foreach (var n in new[] { "fTitleAr", "fSearchAr" })
+                Check(face(n).StartsWith("Noto Sans Arabic"), "Arabic is Noto Sans Arabic: " + n + " (" + face(n) + ")");
+            // rows are drawn with these (MixedText)
+            Check(Theme.Ui(Weight.SemiBold, PulpPanel.TitlePt, 1f).Name.StartsWith("Inter") && Theme.UiArabic(Weight.SemiBold, PulpPanel.TitlePt, 1f).Name.StartsWith("Noto Sans Arabic"),
+                "row titles and detail lines resolve to Inter and Noto Sans Arabic");
+
+            var search = Field<System.Windows.Forms.TextBox>(panel, "search");
+            Check(search.Font.Name.StartsWith("Lexend"), "the search box and its placeholder are Lexend");
+            search.Text = "اجتماع";
+            Check(search.Font.Name.StartsWith("Noto Sans Arabic"), "typing Arabic switches the search box to Noto Sans Arabic");
+            search.Text = "";
+            Check(search.Font.Name.StartsWith("Lexend"), "and back to Lexend when cleared");
+
+            // the bottoms of y, g and p must not be cut off
+            foreach (float scale in new[] { 1f, 1.25f, 1.5f, 2f })
+            {
+                typeof(PulpPanel).GetMethod("ApplyDpi", Private).Invoke(panel, new object[] { scale, (Rectangle?)null });
+                foreach (var typed in new[] { "", "اجتماع" })
+                {
+                    search.Text = typed;
+                    Check(search.Height >= CrispTextBox.LineHeight(search.Font), "search box is tall enough for " + search.Font.Name + " at " + (int)(scale * 100) + "% (" + search.Height + " of " + CrispTextBox.LineHeight(search.Font) + ")");
+                }
+                search.Text = "";
+                using (var form = new SettingsForm(app, "General"))
+                {
+                    form.Rescale(scale, null);
+                    var cut = All(form).OfType<System.Windows.Forms.TextBox>().Where(b => !b.Multiline && b.Height < CrispTextBox.LineHeight(b.Font))
+                        .Select(b => "'" + b.Text + "' " + b.Height + " of " + CrispTextBox.LineHeight(b.Font)).ToList();
+                    Check(cut.Count == 0, "Settings text boxes are tall enough at " + (int)(scale * 100) + "%" + (cut.Count > 0 ? " (" + string.Join("; ", cut) + ")" : ""));
+                }
+            }
+
+            using (var form = new SettingsForm(app, "General"))
+            {
+                var wrong = All(form).Where(c => c.Text.Length > 0 && !c.Font.Name.StartsWith("Lexend") && c.Font.Name != "Consolas")
+                    .Select(c => c.GetType().Name + " " + c.Font.Name).ToList();
+                Check(wrong.Count == 0, "Settings headings, labels and buttons are Lexend" + (wrong.Count > 0 ? " (" + string.Join("; ", wrong.Take(5)) + ")" : ""));
+            }
+        });
+        Motion.Headless = false;
+
+        string repo = Repo();
+        string licence = repo == null ? "" : File.ReadAllText(Path.Combine(repo, "src", "fonts", "OFL.txt"));
+        Check(licence.Contains("The Lexend Project Authors") && licence.Contains("The Inter Project Authors") && licence.Contains("The Noto Project Authors") && licence.Contains("SIL OPEN FONT LICENSE"),
+            "the font licence file covers Lexend, Inter and Noto Sans Arabic");
+    }
+
+    // ------------------------------------------------------------ the accent colour reaches everything
+    static bool Rgb(Color a, Color b) => a.R == b.R && a.G == b.G && a.B == b.B;
+
+    static void AccentChecks()
+    {
+        var before = Theme.Accent;
+        Motion.Headless = true;
+        try
+        {
+            Theme.SetAccent(Theme.DefaultAccent);
+            Check(Rgb(Theme.LogoA, Color.FromArgb(224, 72, 11)) && Rgb(Theme.LogoB, Color.FromArgb(255, 174, 69)), "tangerine keeps the original logo colours");
+            Check(Theme.NewAccentIcon() == null, "tangerine keeps the exe's own icon");
+
+            foreach (var accent in new[] { Color.FromArgb(76, 168, 255), Color.FromArgb(176, 124, 255), Color.FromArgb(12, 200, 90) })
+            {
+                Theme.SetAccent(accent);
+                string n = Theme.Hex(accent);
+                Check(Rgb(Theme.Accent, accent) && Rgb(Theme.SelTint, accent) && Rgb(Theme.HoverWash, accent) && Rgb(Theme.SelRimTop, Theme.AccentText) && Rgb(Theme.SelRimBot, Theme.AccentText)
+                    && Rgb(Theme.AccentSoft, accent) && Rgb(Theme.AccentHover, Theme.Mix(accent, Color.White, 0.22f)), n + ": selection wash, rim and hover colours follow");
+                Check(Rgb(Theme.LogoA, Theme.Mix(accent, Color.Black, 0.55f)) && Rgb(Theme.LogoB, Theme.Mix(accent, Color.White, 0.08f)), n + ": the logo gradient is made from it");
+            }
+
+            Theme.SetAccent(Color.FromArgb(76, 168, 255));
+            using (var b = Theme.RenderLogo(64))
+            {
+                var edge = b.GetPixel(5, 32);
+                Check(b.Width == 64 && b.Height == 64 && edge.B > edge.R + 40, "the drawn logo is blue for a blue accent (" + edge + ")");
+            }
+            using (var b = new Bitmap(40, 40))
+            {
+                using (var g = Graphics.FromImage(b)) Theme.DrawLogo(g, new RectangleF(0, 0, 40, 40));
+                var edge = b.GetPixel(3, 20);
+                Check(edge.B > edge.R + 40, "the sidebar logo follows too (" + edge + ")");
+            }
+
+            // window icons: every window gets its own copy, and disposing one leaves the others alone
+            var one = Theme.NewAccentIcon();
+            var two = Theme.NewAccentIcon();
+            Check(one != null && two != null && !ReferenceEquals(one, two), "each window gets its own icon");
+            one.Dispose();
+            using (var bmp = two.ToBitmap()) Check(bmp.Width > 0, "disposing one icon leaves the other usable");
+            two.Dispose();
+
+            string failure = null;
+            WithWindows("accent", (app, panel) =>
+            {
+                try
+                {
+                    var settings = new SettingsForm(app, "General");
+                    Action<Color> pick = c =>
+                    {
+                        var old = Theme.AccentText;
+                        Theme.SetAccent(c);
+                        panel.ApplyTheme(Theme.P, old);
+                        if (!settings.IsDisposed) settings.ApplyTheme(Theme.P, old);
+                    };
+                    var seen = new List<System.Drawing.Icon>();
+                    foreach (var c in Theme.Presets.Concat(new[] { Theme.DefaultAccent }))
+                    {
+                        pick(c);
+                        seen.Add(panel.Icon);
+                        using (var bmp = new Bitmap(settings.Width, settings.Height)) settings.DrawToBitmap(bmp, new Rectangle(Point.Empty, settings.Size));
+                        using (var bmp = new Bitmap(panel.Width, panel.Height)) panel.DrawToBitmap(bmp, new Rectangle(Point.Empty, panel.Size));
+                    }
+                    Check(seen.Distinct().Count() > 5, "the window icon changes with the accent");
+                    pick(Theme.Presets[2]);
+                    settings.Dispose();
+                    using (var bmp = panel.Icon.ToBitmap()) Check(bmp.Width > 0, "closing Settings leaves the main window's icon alive");
+                    pick(Theme.Presets[9]);
+                    pick(Theme.DefaultAccent);
+                    using (var bmp = panel.Icon.ToBitmap()) Check(bmp.Width > 0, "switching back to tangerine after closing Settings works");
+                }
+                catch (Exception ex) { failure = ex.ToString(); }
+            });
+            Check(failure == null, "switching through every accent with both windows open never throws" + (failure == null ? "" : ": " + failure));
+        }
+        finally
+        {
+            Theme.SetAccent(before);
+            Motion.Headless = false;
+        }
+
+        // no orange is written into the code anywhere else, so nothing can stay orange after a change
+        string repo = Repo();
+        Check(repo != null, "source folder found");
+        if (repo == null) return;
+        var orange = new System.Text.RegularExpressions.Regex(@"255,\s*138,\s*61|FF8A3D|224,\s*72,\s*11|255,\s*174,\s*69", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        var left = Directory.GetFiles(Path.Combine(repo, "src"), "*.cs")
+            .SelectMany(f => File.ReadAllLines(f).Select((line, i) => new { File = Path.GetFileName(f), Line = line, No = i + 1 }))
+            .Where(x => orange.IsMatch(x.Line))
+            .Where(x => !(x.File == "Theme.cs" && (x.Line.Contains("DefaultAccent =") || x.Line.Contains("SliceLogoA =") || x.Line.Contains("SliceLogoB ="))))
+            .Select(x => x.File + ":" + x.No).ToList();
+        Check(left.Count == 0, "no hardcoded orange left in the code" + (left.Count > 0 ? " (" + string.Join(", ", left) + ")" : ""));
     }
 }

@@ -412,7 +412,7 @@ static class PulpRender
 
     [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr w, IntPtr l);
 
-    // search bar: switches cleanly between Inter Medium and Noto Sans Arabic Med with zero ClearType fringes
+    // search bar: switches cleanly between Lexend Medium and Noto Sans Arabic Med with zero ClearType fringes
     static void SearchFontChecks(App app, string dir)
     {
         Theme.SetMode(ThemeMode.Dark);
@@ -420,9 +420,9 @@ static class PulpRender
         var search = (TextBox)typeof(PulpPanel).GetField("search", F).GetValue(p);
         Func<Rectangle> field = () => (Rectangle)typeof(PulpPanel).GetProperty("SearchField", F).GetValue(p);
 
-        Check(search.Font.Name == Fonts.SansMedium, "search starts with Inter Medium");
+        Check(search.Font.Name == Fonts.LexendMedium, "search starts with Lexend Medium");
         search.Text = "Meeting moved";
-        Check(search.Font.Name == Fonts.SansMedium && GdiFace(search.Font) == Fonts.SansMedium, "English search uses bundled Inter Medium");
+        Check(search.Font.Name == Fonts.LexendMedium && GdiFace(search.Font) == Fonts.LexendMedium, "English search uses bundled Lexend Medium");
 
         search.Text = "بسيليبسليبلبي";
         var sf = field();
@@ -450,7 +450,7 @@ static class PulpRender
         apply.Invoke(p, new object[] { d0, (Rectangle?)null });
 
         search.Text = "";
-        Check(search.Font.Name == Fonts.SansMedium, "clearing search switches back to Inter Medium");
+        Check(search.Font.Name == Fonts.LexendMedium, "clearing search switches back to Lexend Medium");
 
         // real screen capture with Arabic search text: verify text draws and has zero ClearType fringes
         p.StartPosition = FormStartPosition.Manual;

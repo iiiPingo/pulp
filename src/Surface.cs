@@ -45,7 +45,7 @@ namespace Pulp
                 FillSheen(g, r, rad, Theme.CardTop, Theme.CardBot);
                 if (Theme.SelTint.A > 0)
                     Theme.Fill(g, r, Theme.SelTint, rad);
-                DrawSpecularRim(g, r, rad, scale, Theme.SelRimTop, Theme.RimBot);
+                DrawSpecularRim(g, r, rad, scale, Theme.SelRimTop, Theme.SelRimBot);
             }
             else if (hovered)
             {
@@ -109,6 +109,14 @@ namespace Pulp
             int a = Math.Max(0, Math.Min(255, (int)Math.Round(baseC.A * alpha)));
             if (a == 0) return;
             Theme.Fill(g, r, Color.FromArgb(a, baseC.R, baseC.G, baseC.B), rad);
+        }
+
+        // The same pill in a soft wash of the accent, for things under the mouse.
+        public static void FillAccentHover(Graphics g, RectangleF r, float rad, float alpha = 1f)
+        {
+            if (r.Width < 1 || r.Height < 1 || alpha <= 0.01f) return;
+            int a = Math.Max(0, Math.Min(255, (int)Math.Round(Theme.HoverWash.A * alpha)));
+            if (a > 0) Theme.Fill(g, r, Color.FromArgb(a, Theme.Accent), rad);
         }
 
         // Subtle checkerboard behind transparent PNGs.

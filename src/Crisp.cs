@@ -55,6 +55,9 @@ namespace Pulp
         IntPtr hf;
         public int HorizontalMargin;
         const int WM_CHAR = 0x0102;
+        // The height Windows needs to draw one line without cutting off y, g and p. A TextBox's own
+        // idea of it is too small for Lexend.
+        public static int LineHeight(Font f) => TextRenderer.MeasureText("Agy", f).Height;
         public void ApplyMargins()
         {
             if (IsHandleCreated && HorizontalMargin > 0)
@@ -132,13 +135,13 @@ namespace Pulp
         }
     }
 
-    // tooltips drawn by Pulp: theme colours, Inter, grayscale text, sized for the window's DPI
+    // tooltips drawn by Pulp: theme colours, Lexend, grayscale text, sized for the window's DPI
     static class Tips
     {
         public static ToolTip Make(Func<float> scale)
         {
             var t = new ToolTip { InitialDelay = 450, ReshowDelay = 100, AutoPopDelay = 4000, OwnerDraw = true };
-            Func<Font> font = () => Theme.Ui(Weight.Medium, 9.5f, scale());
+            Func<Font> font = () => Theme.Lexend(Weight.Medium, 9.5f, scale());
             Func<int> pad = () => (int)Math.Round(8 * scale());
             const TextFormatFlags F = TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding;
             t.Popup += (o, e) =>

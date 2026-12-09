@@ -44,7 +44,6 @@ namespace Pulp
         public static Color PopupBot => P.PopupBot;
         public static Color RimTop => P.RimTop;
         public static Color RimBot => P.RimBot;
-        public static Color SelRimTop => P.SelRimTop;
         public static Color HoverRimTop => P.HoverRimTop;
         public static Color HoverRimBot => P.HoverRimBot;
         public static Color PopupRimTop => P.PopupRimTop;
@@ -54,7 +53,11 @@ namespace Pulp
         public static Color FieldRimTop => P.FieldRimTop;
         public static Color FieldRimBot => P.FieldRimBot;
         public static Color HoverPill => P.HoverPill;
-        public static Color SelTint => Color.FromArgb(IsLight ? 18 : Mode == ThemeMode.Oled ? 24 : 20, Accent);
+        // everything below follows the accent the user picked, so it is worked out on every use, never stored
+        public static Color SelTint => Color.FromArgb(IsLight ? 18 : Mode == ThemeMode.Oled ? 24 : 20, Accent);   // wash over a selected row
+        public static Color SelRimTop => Color.FromArgb(IsLight ? 125 : Mode == ThemeMode.Oled ? 125 : 110, AccentText);   // its rim
+        public static Color SelRimBot => Color.FromArgb(IsLight ? 60 : 38, AccentText);
+        public static Color HoverWash => Color.FromArgb(IsLight ? 32 : 36, Accent);   // under the mouse: filters, buttons, menus
         public static Color CheckerA => P.CheckerA;
         public static Color CheckerB => P.CheckerB;
         // text and knobs drawn on an accent fill: dynamically chosen for maximum WCAG contrast
@@ -66,8 +69,13 @@ namespace Pulp
         public static Color Accent { get; private set; } = DefaultAccent;
         public static Color AccentHover { get; private set; } = Mix(DefaultAccent, Color.White, 0.22f);
         public static Color AccentSoft { get; private set; } = Color.FromArgb(40, DefaultAccent);
-        public static readonly Color LogoA = Color.FromArgb(224, 72, 11);            // #E0480B
-        public static readonly Color LogoB = Color.FromArgb(255, 174, 69);           // #FFAE45
+        public static bool IsDefaultAccent => Accent.ToArgb() == DefaultAccent.ToArgb();
+
+        // the logo gradient: tangerine keeps the original colours, any other accent makes them from that colour
+        static readonly Color SliceLogoA = Color.FromArgb(224, 72, 11);              // #E0480B
+        static readonly Color SliceLogoB = Color.FromArgb(255, 174, 69);             // #FFAE45
+        public static Color LogoA => IsDefaultAccent ? SliceLogoA : Mix(Accent, Color.Black, 0.55f);
+        public static Color LogoB => IsDefaultAccent ? SliceLogoB : Mix(Accent, Color.White, 0.08f);
 
         public static readonly Color[] Presets =
         {
@@ -227,13 +235,15 @@ namespace Pulp
 
         public static readonly string IconFont = FontExists("Segoe Fluent Icons") ? "Segoe Fluent Icons" : "Segoe MDL2 Assets";
 
-        // UI text: Inter for English, Noto Sans Arabic for Arabic, both bundled inside Pulp (Fonts.cs).
+        // Two kinds of text, all fonts bundled inside Pulp (Fonts.cs):
+        //   clipboard content (rows, previews, their grey detail lines) = Ui / UiArabic: Inter + Noto Sans Arabic
+        //   the app's own words (search box, filters, footer, menus, Settings) = Lexend
         // Sizes are in points at a scale (1 = 96 dpi, times zoom in the history window); fonts are cached and shared.
         public static Font Ui(Weight w, float pt, float scale) => Fonts.Get(w, pt, scale);
         public static Font UiArabic(Weight w, float pt, float scale) => Fonts.Get(w, pt, scale, true);
         public static Font Lexend(Weight w, float pt, float scale) => Fonts.GetLexend(w, pt, scale);
         public static Font Icon(float pt, float scale) => Fonts.Plain(IconFont, pt, scale);
-        public const float MenuPt = 10f;   // menus and tooltips: Inter Medium 10pt
+        public const float MenuPt = 10f;   // menus and tooltips: Lexend 10pt
 
         // grayscale antialiasing with grid fitting: no blue/orange ClearType fringes. TextRenderer (GDI)
         // follows this hint when it is handed this Graphics, so set it before drawing any text.
@@ -324,16 +334,84 @@ namespace Pulp
                 }
         }
 
-        // app logo: tangerine squircle with a white citrus wheel
+        // app logo: squircle with a white citrus wheel. Tangerine is drawn exactly as it always was;
+        // other accents are drawn 4x bigger and scaled down.
         public static void DrawLogo(Graphics g, RectangleF r)
+        {
+            if (IsDefaultAccent) { PaintLogo(g, r, r.Width < 40); return; }
+            int px = Math.Max(8, (int)Math.Round(r.Width));
+            if (logo == null || logo.Width != px || logoFor != Accent.ToArgb())
+            {
+                logo?.Dispose();
+                logo = RenderLogo(px);
+                logoFor = Accent.ToArgb();
+            }
+            g.DrawImage(logo, r.X, r.Y, r.Width, r.Height);
+        }
+        static Bitmap logo;
+        static int logoFor;
+
+        static void PaintLogo(Graphics g, RectangleF r, bool small)
         {
             using (var path = Round(r, r.Width * 0.24f))
             using (var b = new LinearGradientBrush(new PointF(r.X, r.Y), new PointF(r.Right, r.Bottom), LogoA, LogoB))
                 g.FillPath(b, path);
             var c = new PointF(r.X + r.Width / 2, r.Y + r.Height / 2);
-            bool small = r.Width < 40;
             DrawSlice(g, c, r.Width * 0.33f, Color.White, Color.White, small ? 6 : 8, small ? 0.16f : 0.103f, small ? 0f : 0.136f);
         }
+
+        // the logo in the current accent at px by px, drawn at 4x for smooth edges. The caller disposes it.
+        public static Bitmap RenderLogo(int px)
+        {
+            using (var big = new Bitmap(px * 4, px * 4))
+            {
+                using (var g = Graphics.FromImage(big))
+                {
+                    g.SmoothingMode = SmoothingMode.AntiAlias;
+                    g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                    PaintLogo(g, new RectangleF(0, 0, px * 4, px * 4), px < 40);
+                }
+                var small = new Bitmap(px, px);
+                using (var g = Graphics.FromImage(small))
+                {
+                    g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                    g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                    g.DrawImage(big, new Rectangle(0, 0, px, px));
+                }
+                return small;
+            }
+        }
+
+        // a new window icon in the current accent, or null for tangerine (windows then use the exe's own icon).
+        // Whoever asks owns it and disposes it.
+        public static System.Drawing.Icon NewAccentIcon()
+        {
+            if (IsDefaultAccent) return null;
+            using (var bmp = RenderLogo(64))
+            {
+                IntPtr h = bmp.GetHicon();
+                try { using (var tmp = System.Drawing.Icon.FromHandle(h)) return (System.Drawing.Icon)tmp.Clone(); }
+                finally { Native.DestroyIcon(h); }
+            }
+        }
+    }
+
+    // keeps one window's title bar and taskbar icon in the accent colour
+    sealed class WindowIcon : IDisposable
+    {
+        Icon own;
+
+        public void Apply(Form f, Icon original)
+        {
+            Icon next = null;
+            try { next = Theme.NewAccentIcon(); }
+            catch (Exception ex) { Log.Crash(ex); }   // the original icon is a fine fallback
+            f.Icon = next ?? original;
+            own?.Dispose();   // only after the window has let go of it
+            own = next;
+        }
+
+        public void Dispose() { own?.Dispose(); own = null; }
     }
 
     enum ThemeMode { Dark, Oled, Light }
@@ -345,8 +423,8 @@ namespace Pulp
         public Color Bg, Nav, NavHover, Card, CardSoft, CardHi, CardHover, ChipHover, Field, FieldReadOnly, ThumbBg,
             Border, FocusEdge, Hairline, ScrollThumb, Text, Sub, Dim, Red, DangerText, MenuBack, MenuHi, MenuSep,
             CardTop, CardBot, CardSoftTop, CardSoftBot, PopupTop, PopupBot,
-            RimTop, RimBot, SelRimTop, HoverRimTop, HoverRimBot, PopupRimTop, PopupRimBot,
-            FieldTop, FieldBot, FieldRimTop, FieldRimBot, HoverPill, SelTint, CheckerA, CheckerB;
+            RimTop, RimBot, HoverRimTop, HoverRimBot, PopupRimTop, PopupRimBot,
+            FieldTop, FieldBot, FieldRimTop, FieldRimBot, HoverPill, CheckerA, CheckerB;
 
         static Color H(int rgb) => Color.FromArgb(255, (rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255);
 
@@ -361,10 +439,10 @@ namespace Pulp
             CardTop = H(0x2D2D2D), CardBot = H(0x242424), CardSoftTop = H(0x242424), CardSoftBot = H(0x1E1E1E),
             PopupTop = Color.FromArgb(246, 39, 39, 41), PopupBot = Color.FromArgb(246, 28, 28, 30),
             RimTop = Color.FromArgb(30, 255, 255, 255), RimBot = Color.FromArgb(8, 255, 255, 255),
-            SelRimTop = Color.FromArgb(46, 255, 255, 255), HoverRimTop = Color.FromArgb(18, 255, 255, 255), HoverRimBot = Color.FromArgb(4, 255, 255, 255),
+            HoverRimTop = Color.FromArgb(18, 255, 255, 255), HoverRimBot = Color.FromArgb(4, 255, 255, 255),
             PopupRimTop = Color.FromArgb(48, 255, 255, 255), PopupRimBot = Color.FromArgb(14, 255, 255, 255),
             FieldTop = H(0x222222), FieldBot = H(0x282828), FieldRimTop = Color.FromArgb(16, 255, 255, 255), FieldRimBot = Color.FromArgb(26, 255, 255, 255),
-            HoverPill = Color.FromArgb(22, 255, 255, 255), SelTint = Color.FromArgb(20, 255, 138, 61),
+            HoverPill = Color.FromArgb(22, 255, 255, 255),
             CheckerA = H(0x1A1A1A), CheckerB = H(0x242424),
         };
 
@@ -380,10 +458,10 @@ namespace Pulp
             CardTop = H(0x17171B), CardBot = H(0x101013), CardSoftTop = H(0x101013), CardSoftBot = H(0x09090B),
             PopupTop = Color.FromArgb(248, 20, 20, 24), PopupBot = Color.FromArgb(248, 11, 11, 14),
             RimTop = Color.FromArgb(36, 255, 255, 255), RimBot = Color.FromArgb(12, 255, 255, 255),
-            SelRimTop = Color.FromArgb(52, 255, 255, 255), HoverRimTop = Color.FromArgb(22, 255, 255, 255), HoverRimBot = Color.FromArgb(8, 255, 255, 255),
+            HoverRimTop = Color.FromArgb(22, 255, 255, 255), HoverRimBot = Color.FromArgb(8, 255, 255, 255),
             PopupRimTop = Color.FromArgb(54, 255, 255, 255), PopupRimBot = Color.FromArgb(18, 255, 255, 255),
             FieldTop = H(0x101013), FieldBot = H(0x151519), FieldRimTop = Color.FromArgb(22, 255, 255, 255), FieldRimBot = Color.FromArgb(32, 255, 255, 255),
-            HoverPill = Color.FromArgb(24, 255, 255, 255), SelTint = Color.FromArgb(24, 255, 138, 61),
+            HoverPill = Color.FromArgb(24, 255, 255, 255),
             CheckerA = H(0x0E0E11), CheckerB = H(0x18181D),
         };
 
@@ -399,10 +477,10 @@ namespace Pulp
             CardTop = H(0xFFFFFF), CardBot = H(0xF8F8F8), CardSoftTop = H(0xFAFAFA), CardSoftBot = H(0xF4F4F4),
             PopupTop = Color.FromArgb(250, 255, 255, 255), PopupBot = Color.FromArgb(250, 246, 246, 248),
             RimTop = Color.FromArgb(26, 0, 0, 0), RimBot = Color.FromArgb(34, 0, 0, 0),
-            SelRimTop = Color.FromArgb(44, 0, 0, 0), HoverRimTop = Color.FromArgb(20, 0, 0, 0), HoverRimBot = Color.FromArgb(24, 0, 0, 0),
+            HoverRimTop = Color.FromArgb(20, 0, 0, 0), HoverRimBot = Color.FromArgb(24, 0, 0, 0),
             PopupRimTop = Color.FromArgb(34, 0, 0, 0), PopupRimBot = Color.FromArgb(46, 0, 0, 0),
             FieldTop = H(0xFCFCFC), FieldBot = H(0xFFFFFF), FieldRimTop = Color.FromArgb(36, 0, 0, 0), FieldRimBot = Color.FromArgb(24, 0, 0, 0),
-            HoverPill = Color.FromArgb(16, 0, 0, 0), SelTint = Color.FromArgb(18, 255, 138, 61),
+            HoverPill = Color.FromArgb(16, 0, 0, 0),
             CheckerA = H(0xE6E6E6), CheckerB = H(0xF5F5F5),
         };
 

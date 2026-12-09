@@ -75,9 +75,10 @@ namespace Pulp
             s = scale;
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
             BackColor = Theme.Card;
-            Padding = multiline ? new Padding(S(10), S(8), S(4), S(8)) : new Padding(S(10), S(7), S(10), S(5));
+            Padding = multiline ? new Padding(S(10), S(8), S(4), S(8)) : new Padding(S(10), S(5), S(10), S(4));
             Box = new CrispTextBox
             {
+                AutoSize = multiline,   // one line: as tall as the box allows, so no letters are cut off
                 BorderStyle = BorderStyle.None, BackColor = Theme.Field, ForeColor = Theme.Text,
                 Font = mono ? Fonts.Plain("Consolas", 10f, scale) : Theme.Lexend(Weight.Medium, 10f, scale),
                 Multiline = multiline, AcceptsReturn = multiline, WordWrap = false, Dock = DockStyle.Fill,
@@ -225,7 +226,7 @@ namespace Pulp
             else
             {
                 Surface.FillCard(g, r, rad, s, selected: false, hovered: hover || down);
-                if (down) Surface.FillHoverPill(g, r, rad, 1.3f);
+                if (hover || down) Surface.FillAccentHover(g, r, rad, down ? 1.6f : 0.9f);
                 fg = Danger ? Theme.DangerText : Theme.Text;
             }
             if (Focused && !Primary)
@@ -310,7 +311,7 @@ namespace Pulp
             for (int i = 0; i < Items.Length; i++)
             {
                 if (i == hover && i != index)
-                    Surface.FillHoverPill(g, Cell(i), S(6), 1.0f);
+                    Surface.FillAccentHover(g, Cell(i), S(6), 1.0f);
             }
             var activeR = new RectangleF(pillX, S(4), cellW, Height - S(8));
             Surface.FillCard(g, activeR, S(6), s, selected: true);
@@ -487,6 +488,7 @@ namespace Pulp
         ComboBox runningApps;
         Segmented themePick;
         AccentPicker accentPick;
+        readonly WindowIcon winIcon = new WindowIcon();
         Hotkey pendingHotkey;
         bool hotkeySuspended, showingBuiltIn;
         string userRulesText;
@@ -504,7 +506,7 @@ namespace Pulp
         {
             app = a;
             Text = "Pulp settings";
-            Icon = app.AppIcon;
+            winIcon.Apply(this, app.AppIcon);
             FormBorderStyle = FormBorderStyle.FixedSingle;
             MaximizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
@@ -658,6 +660,7 @@ namespace Pulp
             Theme.Recolour(this, before, accentBefore);
             if (themePick != null) themePick.Index = (int)Theme.Mode;
             if (IsHandleCreated) Theme.ApplyTitleBar(Handle);
+            winIcon.Apply(this, app.AppIcon);
             Invalidate(true);
         }
 
@@ -685,6 +688,7 @@ namespace Pulp
         {
             if (disposing) { Motion.CancelOwner(this); navTip?.Dispose(); }
             base.Dispose(disposing);
+            if (disposing) winIcon.Dispose();
         }
 
         // ------------------------------------------------------------ layout helpers
@@ -1041,7 +1045,7 @@ namespace Pulp
 
             // Tonic-style white glyph sidebar collapse toggle
             var tr = ToggleRect;
-            if (hoverToggle) Surface.FillHoverPill(g, tr, S(8), 1.2f);
+            if (hoverToggle) Surface.FillAccentHover(g, tr, S(8), 1.2f);
             TextRenderer.DrawText(g, "\uE700", fNavIcon, tr, hoverToggle ? Theme.Text : Theme.Sub, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
 
             // Spring-gliding active nav pill + left accent bar
@@ -1053,7 +1057,7 @@ namespace Pulp
             for (int i = 0; i < pages.Length; i++)
             {
                 var r = NavItem(i);
-                if (i == hoverNav && i != page) Surface.FillHoverPill(g, r, S(8), 1.0f);
+                if (i == hoverNav && i != page) Surface.FillAccentHover(g, r, S(8), 1.0f);
                 var fg = i == page ? Theme.Text : Theme.Sub;
                 if (showLabels)
                 {
