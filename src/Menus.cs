@@ -254,7 +254,9 @@ namespace Pulp
             Font font = Theme.Lexend(semi ? Weight.Bold : Weight.Medium, isShortcut ? Theme.MenuPt - 0.5f : Theme.MenuPt, sc);
             var flags = TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding
                 | (isShortcut ? TextFormatFlags.Right : TextFormatFlags.Left);
-            TextRenderer.DrawText(g, e.Text ?? "", font, e.TextRectangle, fg, flags);
+            // centred in the whole row (and so in the hover pill): TextRectangle itself sits high
+            var row = new Rectangle(e.TextRectangle.X, 0, e.TextRectangle.Width, e.Item.Height);
+            TextRenderer.DrawText(g, e.Text ?? "", font, row, fg, flags);
         }
 
         protected override void OnRenderArrow(ToolStripArrowRenderEventArgs e)
@@ -270,7 +272,7 @@ namespace Pulp
             float sc = Scale(e.ToolStrip);
             var r = e.ImageRectangle;
             float cx = r.X + r.Width / 2f;
-            float cy = r.Y + r.Height / 2f;
+            float cy = e.Item.Height / 2f;
             float u = 4.5f * sc;
             using (var pen = new Pen(Theme.AccentText, Math.Max(1.6f, 1.8f * sc)) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
             {

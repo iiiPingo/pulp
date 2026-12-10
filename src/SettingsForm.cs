@@ -483,7 +483,9 @@ namespace Pulp
         // controls
         DarkBox hotkeyBox, maxItems, imageCap, keepFmt, rules, tryLink, ignored;
         Toggle tPaste, tHide, tStart, tPaused, tSmoothUi, tImages, tClean;
-        Label imageUsage, dataDirLabel, tryResult, rulesErrors;
+        Label imageUsage, dataDirLabel, tryResult, rulesErrors, backupNote;
+        SettingsCard dataCard;
+        FlatBtn restoreBtn;   // only there when History\ holds a backup
         FlatBtn rulesMine, rulesBuiltIn;
         ComboBox runningApps;
         Segmented themePick;
@@ -652,6 +654,7 @@ namespace Pulp
         {
             base.OnHandleCreated(e);
             Theme.ApplyTitleBar(Handle);
+            winIcon.Push(this);
         }
 
         // live theme / accent switch: owner-drawn controls repaint, native ones get their colours remapped by role
@@ -669,6 +672,37 @@ namespace Pulp
             if (dataDirLabel != null && !dataDirLabel.IsDisposed)
                 dataDirLabel.Text = DataDir.Active;
             UpdateUsage();
+            ShowBackups();
+        }
+
+        // a Restore backup row at the bottom of the Data folder card, when there is something to restore
+        void ShowBackups()
+        {
+            if (dataCard == null || dataCard.IsDisposed) return;
+            List<DataDir.Backup> found;
+            try { found = DataDir.FindBackups(DataDir.Active); }
+            catch (Exception ex) { Log.Crash(ex); return; }
+            bool any = found.Count > 0;
+            if (any && restoreBtn == null)
+            {
+                dataCard.Height = S(180);
+                restoreBtn = Btn(dataCard, "Restore backup", S(16), S(132), S(140), () => { if (app.RestoreBackup(this)) RefreshDataDir(); });
+                backupNote = Lbl(dataCard, "", S(138), Theme.Dim, fSmall, x: 168, h: S(20));
+            }
+            else if (!any && restoreBtn != null)
+            {
+                restoreBtn.Dispose();
+                backupNote.Dispose();
+                restoreBtn = null;
+                backupNote = null;
+                dataCard.Height = S(138);
+            }
+            if (!any) return;
+            var b = found[0];
+            string date = b.When.ToString("d MMM yyyy", System.Globalization.CultureInfo.InvariantCulture);
+            backupNote.Text = found.Count == 1
+                ? "Found backup: " + PulpPanel.FmtSize(b.Bytes) + ", " + date
+                : "Found " + found.Count + " backups, newest " + PulpPanel.FmtSize(b.Bytes);
         }
 
         protected override void OnKeyDown(KeyEventArgs e)
@@ -863,6 +897,9 @@ namespace Pulp
 
             // Card 3: Data folder & cleanup
             var cData = AddCard(p, "Data folder", y, S(138));
+            dataCard = cData;
+            restoreBtn = null;
+            backupNote = null;
             dataDirLabel = new PathLabel { Text = DataDir.Active, Font = fSmall, ForeColor = Theme.Text, BackColor = cData.BackColor, Location = new Point(S(16), S(38)), Size = new Size(cData.Width - S(32), S(20)) };
             cData.Controls.Add(dataDirLabel);
             Lbl(cData, "Inside: History, Clipboard Images and Config.", S(62), Theme.Dim, fSmall, h: S(20));

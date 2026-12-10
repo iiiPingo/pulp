@@ -139,6 +139,7 @@ namespace Pulp
         {
             base.OnHandleCreated(e);
             Theme.ApplyTitleBar(Handle, Theme.Bg, Theme.Border);   // title bar matches the window (Win11)
+            winIcon.Push(this);
         }
 
         // live theme switch (Settings > General > Theme)

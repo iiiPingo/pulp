@@ -32,6 +32,10 @@ static class UnitTests
         WindowLayoutChecks();
         FontScopeChecks();
         AccentChecks();
+        RecoveryChecks();
+        RestoreButtonChecks();
+        MenuCentreChecks();
+        WindowIconChecks();
         try { if (Directory.Exists(appDir)) Directory.Delete(appDir, true); } catch { }
         Console.WriteLine(fails == 0 ? "All tests passed" : fails + " failed");
         return fails == 0 ? 0 : 1;
@@ -866,6 +870,252 @@ static class UnitTests
         string licence = repo == null ? "" : File.ReadAllText(Path.Combine(repo, "src", "fonts", "OFL.txt"));
         Check(licence.Contains("The Lexend Project Authors") && licence.Contains("The Inter Project Authors") && licence.Contains("The Noto Project Authors") && licence.Contains("SIL OPEN FONT LICENSE"),
             "the font licence file covers Lexend, Inter and Noto Sans Arabic");
+    }
+
+    // ------------------------------------------------------------ nothing stranded in a -wal, history found and restored
+    // a history whose clips are still only in the -wal: the files are copied while it is open
+    static void MakeUnflushed(string dbPath, string tag, int items)
+    {
+        string donor = Temp("donor");
+        var s = new Store(donor);
+        s.SetMeta("tag", tag);
+        for (int i = 0; i < items; i++) s.AddText(tag + " sample " + i, Kind.Text, null, null, "Test");
+        Directory.CreateDirectory(Path.GetDirectoryName(dbPath));
+        File.Copy(DataDir.DbPath(donor), dbPath);
+        File.Copy(DataDir.DbPath(donor) + "-wal", dbPath + "-wal");
+        s.FlushAndClose();
+        try { Directory.Delete(donor, true); } catch { }
+    }
+
+    // how many clips the database file holds on its own, without any -wal
+    static long Alone(string dbPath)
+    {
+        string copy = Path.Combine(Temp("alone"), "only.db");
+        File.Copy(dbPath, copy);
+        long n = Store.CountItems(copy);
+        try { Directory.Delete(Path.GetDirectoryName(copy), true); } catch { }
+        return n;
+    }
+
+    static void RecoveryChecks()
+    {
+        string t = Temp("recovery");
+        string appBefore = DataDir.AppDirOverride;
+        try
+        {
+            DataDir.AppDirOverride = Path.Combine(t, "app");
+
+            // WAL flushing
+            string flush = Path.Combine(t, "flush", "Pulp Data");
+            var s = new Store(flush);
+            for (int i = 0; i < 5; i++) s.AddText("flush " + i, Kind.Text, null, null, "Test");
+            Check(new FileInfo(DataDir.DbPath(flush) + "-wal").Length > 0, "test data: new clips wait in the -wal while Pulp runs");
+            s.FlushAndClose();
+            Check(Alone(DataDir.DbPath(flush)) == 5, "closing writes every clip into pulp-history.db itself");
+
+            string loose = Path.Combine(t, "loose", "pulp-history.db");
+            MakeUnflushed(loose, "loose", 5);
+            Check(Alone(loose) < 5, "test data: without its -wal this database is missing clips");
+            Check(Store.Checkpoint(loose) && Alone(loose) == 5, "a checkpoint puts a stranded -wal into the database");
+
+            string from = Path.Combine(t, "from", "Pulp Data"), to = Path.Combine(t, "to", "Pulp Data");
+            MakeUnflushed(DataDir.DbPath(from), "moved", 5);
+            DataDir.Move(from, to);
+            Check(Alone(DataDir.DbPath(to)) == 5, "moving a database with a stranded -wal keeps every clip");
+
+            // empty here, history there: load it without asking
+            string empty = Path.Combine(t, "empty", "Pulp Data");
+            MakeHistory(empty, "empty", 0);
+            string pick = Path.Combine(t, "adopt"), theirs = Path.Combine(pick, "Pulp Data");
+            MakeUnflushed(DataDir.DbPath(theirs), "theirs", 5);
+            byte[] db = File.ReadAllBytes(DataDir.DbPath(theirs)), wal = File.ReadAllBytes(DataDir.DbPath(theirs) + "-wal");
+            var found = DataDir.FindExisting(pick);
+            Check(found != null && DataDir.Decide(0, found) == DataDir.Step.Load, "an empty Pulp loads the folder's history without asking");
+            Check(Same(DataDir.DbPath(theirs), db) && Same(DataDir.DbPath(theirs) + "-wal", wal), "looking inside a history changes nothing");
+            Check(DataDir.Decide(3, found) == DataDir.Step.Ask, "two real histories: Pulp asks");
+            string used = DataDir.Switch(empty, pick, DataDir.Choice.UseExisting);
+            Check(used == theirs && Tag(used, out long n) == "theirs" && n == 5, "the loaded history has every clip, including those in the -wal");
+
+            string blank = Path.Combine(t, "blank", "Pulp Data");
+            MakeHistory(blank, "blank", 0);
+            Check(DataDir.Decide(3, DataDir.FindExisting(blank)) == DataDir.Step.Replace, "an empty history in the picked folder is replaced without asking");
+            Check(DataDir.Decide(3, null) == DataDir.Step.Move, "a folder without history just receives this one");
+
+            // Replace backs up a complete database
+            string mine = Path.Combine(t, "mine", "Pulp Data"), target = Path.Combine(t, "target", "Pulp Data");
+            MakeHistory(mine, "mine", 2);
+            MakeUnflushed(DataDir.DbPath(target), "target", 5);
+            DataDir.Switch(mine, target, DataDir.Choice.Replace);
+            var replaced = Directory.GetFiles(DataDir.HistoryDir(target)).Single(f => f.EndsWith(".bak"));
+            Check(Alone(replaced) == 5, "the backup made by Replace is complete");
+
+            // never Pulp Data\Pulp Data
+            string named = Path.Combine(t, "My clips");
+            MakeHistory(named, "named", 1);
+            Check(DataDir.ResolveRoot(named) == named && DataDir.ResolveRoot(DataDir.HistoryDir(named)) == named, "a folder holding History\\pulp-history.db is used as it is");
+            string outer = Path.Combine(t, "nest", "Pulp Data"), inner = Path.Combine(outer, "Pulp Data");
+            MakeHistory(inner, "inner", 1);
+            Check(DataDir.ResolveRoot(outer) == inner && DataDir.ResolveRoot(Path.Combine(t, "nest", "Pulp Data", "Pulp Data")) == inner, "an already nested history is found, and no deeper folder is made");
+
+            // 1.6 files on their own, without the picture folders
+            string old = Path.Combine(t, "old");
+            MakeUnflushed(Path.Combine(old, "history.db"), "old", 5);
+            found = DataDir.FindExisting(old);
+            Check(found != null && found.LegacyDir == old, "an old history.db with its -wal is recognised by what is in it");
+            used = DataDir.Switch(empty, old, DataDir.Choice.UseExisting);
+            Check(Tag(used, out n) == "old" && n == 5, "it is migrated into History\\pulp-history.db with every clip");
+
+            // Restore backup
+            string root = Path.Combine(t, "restore", "Pulp Data");
+            MakeHistory(root, "current", 2);
+            var cur = new Store(root);
+            cur.AddImage("e", PictureName('e'), 1, 1, 7, "Test");
+            cur.FlushAndClose();
+            File.WriteAllText(Path.Combine(DataDir.ImagesDir(root), PictureName('e')), "picture");
+            string bak = Path.Combine(DataDir.HistoryDir(root), "before-1.7-history.db.bak");
+            MakeUnflushed(bak, "backup", 5);
+            string junk = Path.Combine(DataDir.HistoryDir(root), "junk.bak");
+            File.WriteAllText(junk, "not a database");
+            byte[] bakBytes = File.ReadAllBytes(bak), bakWal = File.ReadAllBytes(bak + "-wal");
+
+            var list = DataDir.FindBackups(root);
+            Check(list.Count == 1 && list[0].Path == bak && list[0].Items == 5 && list[0].Bytes == bakBytes.Length + bakWal.Length,
+                "the backup is found, with its size including the -wal; other .bak files are ignored");
+            string aside = DataDir.Restore(root, bak);
+            Check(Tag(root, out n) == "backup" && n == 5, "restoring a .bak and .bak-wal pair brings back every clip");
+            Check(aside != null && Store.CountItems(aside) == 3, "the history that was in use is saved first");
+            Check(Same(bak, bakBytes) && Same(bak + "-wal", bakWal), "the backup itself is left as it was");
+            Check(!File.Exists(Path.Combine(DataDir.ImagesDir(root), PictureName('e'))), "pictures only the old history used are set aside with it");
+
+            bool threw = false;
+            try { DataDir.Restore(root, junk); } catch (IOException) { threw = true; }
+            Check(threw && Tag(root, out n) == "backup" && n == 5, "a file that isn't a history changes nothing");
+
+            DataDir.Restore(root, aside);
+            Check(Tag(root, out n) == "current" && n == 3 && File.Exists(Path.Combine(DataDir.ImagesDir(root), PictureName('e'))),
+                "going back again returns the history and its picture");
+        }
+        finally
+        {
+            DataDir.AppDirOverride = appBefore;
+            DataDir.Active = null;
+            try { Directory.Delete(t, true); } catch { }
+        }
+    }
+
+    static void RestoreButtonChecks()
+    {
+        Motion.Headless = true;
+        WithWindows("restore-ui", (app, panel) =>
+        {
+            using (var form = new SettingsForm(app, "History"))
+                Check(!All(form).OfType<FlatBtn>().Any(b => b.Text == "Restore backup"), "no Restore backup button without a backup");
+            MakeUnflushed(Path.Combine(DataDir.HistoryDir(DataDir.Active), "before-1.7-history.db.bak"), "x", 5);
+            using (var form = new SettingsForm(app, "History"))
+                foreach (float scale in new[] { 1f, 1.25f, 1.5f })
+                {
+                    form.Rescale(scale, null);
+                    var problems = All(form).OfType<SettingsCard>().SelectMany(c => Problems(c.Controls.Cast<System.Windows.Forms.Control>(), c.ClientSize)).ToList();
+                    Check(All(form).OfType<FlatBtn>().Count(b => b.Text == "Restore backup") == 1
+                        && All(form).OfType<System.Windows.Forms.Label>().Any(l => l.Text.StartsWith("Found backup: ")) && problems.Count == 0,
+                        "Settings > History offers Restore backup at " + (int)(scale * 100) + "%, nothing overlaps" + (problems.Count > 0 ? " (" + string.Join("; ", problems) + ")" : ""));
+                }
+        });
+        Motion.Headless = false;
+    }
+
+    // ------------------------------------------------------------ menu text, shortcut and checkmark sit in the middle of the row
+    static void MenuCentreChecks()
+    {
+        var mode = Theme.Mode;
+        Theme.SetMode(ThemeMode.Dark);
+        Motion.Headless = true;
+        // screen scale x zoom: 80% to 150% zoom on 100% to 150% screens
+        foreach (float scale in new[] { 0.8f, 1f, 1.25f, 1.5f, 2.25f })
+            using (var menu = new PulpContextMenu { Font = Theme.Lexend(Weight.Medium, Theme.MenuPt, scale), ShowImageMargin = true })
+            {
+                var item = new System.Windows.Forms.ToolStripMenuItem("HHHH")
+                {
+                    Checked = true, ShortcutKeyDisplayString = "HHH", ForeColor = Theme.Text, Font = menu.Font,
+                    Padding = new System.Windows.Forms.Padding(6, 5, 6, 5),
+                };
+                menu.Items.Add(item);
+                GC.KeepAlive(menu.Handle);
+                menu.Size = menu.GetPreferredSize(Size.Empty);
+                menu.PerformLayout();
+                var offsets = new List<float>();
+                using (var bmp = new Bitmap(menu.Width, menu.Height))
+                {
+                    menu.DrawToBitmap(bmp, new Rectangle(0, 0, menu.Width, menu.Height));
+                    var row = item.Bounds;
+                    int top = int.MaxValue, bottom = -1, last = -1000;
+                    Action close = () => { if (bottom >= 0) offsets.Add((top + bottom + 1) / 2f - (row.Y + row.Height / 2f)); top = int.MaxValue; bottom = -1; };
+                    for (int x = 6; x < bmp.Width - 6; x++)
+                        for (int y = row.Y; y < Math.Min(row.Bottom, bmp.Height); y++)
+                        {
+                            var c = bmp.GetPixel(x, y);
+                            if (c.R * 0.3 + c.G * 0.59 + c.B * 0.11 < 100) continue;
+                            if (x - last > 7) close();   // a gap wider than between letters: checkmark, label, shortcut
+                            last = x;
+                            top = Math.Min(top, y);
+                            bottom = Math.Max(bottom, y);
+                        }
+                    close();
+                }
+                Check(offsets.Count == 3 && offsets.All(o => Math.Abs(o) <= Math.Max(1.5f, scale)),
+                    "menu checkmark, label and shortcut are centred at " + (int)(scale * 100) + "% (off by " + string.Join(", ", offsets.Select(o => o.ToString("0.0"))) + " px)");
+            }
+        Motion.Headless = false;
+        Theme.SetMode(mode);
+    }
+
+    // ------------------------------------------------------------ taskbar / Alt+Tab icons
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern uint GetGuiResources(IntPtr process, uint flags);
+
+    static void WindowIconChecks()
+    {
+        var before = Theme.Accent;
+        Motion.Headless = true;
+        try
+        {
+            Theme.SetAccent(Color.FromArgb(76, 168, 255));
+            WithWindows("icons", (app, panel) =>
+            {
+                Func<System.Windows.Forms.Form, int, IntPtr> shown = (f, which) => Native.SendMessage(f.Handle, 0x007F /* WM_GETICON */, (IntPtr)which, IntPtr.Zero);
+                var settings = new SettingsForm(app, "General");
+                IntPtr big = shown(panel, 1), small = shown(panel, 0);
+                Check(big == panel.Icon.Handle && small != IntPtr.Zero, "on startup the taskbar and title bar icons are the accent ones");
+                Check(shown(settings, 1) == settings.Icon.Handle && settings.Icon.Handle != big, "Settings has its own icon");
+                using (var bmp = panel.Icon.ToBitmap())
+                {
+                    var edge = bmp.GetPixel(bmp.Width / 12, bmp.Height / 2);
+                    Check(edge.B > edge.R + 40, "the window icon is blue for a blue accent (" + edge + ")");
+                }
+                settings.Dispose();
+                using (var bmp = panel.Icon.ToBitmap()) Check(shown(panel, 1) == big && bmp.Width > 0, "closing Settings leaves the main window's icon in place");
+
+                Action<Color> pick = c => { Theme.SetAccent(c); panel.ApplyTheme(Theme.P, Theme.AccentText); };
+                pick(Color.FromArgb(176, 124, 255));
+                Check(shown(panel, 1) == panel.Icon.Handle, "a new accent reaches the taskbar at once");
+                pick(Theme.DefaultAccent);
+                Check(shown(panel, 1) == panel.Icon.Handle, "tangerine goes back to the exe's own icon");
+
+                var colours = new[] { Color.FromArgb(76, 168, 255), Theme.DefaultAccent, Color.FromArgb(12, 200, 90) };
+                for (int i = 0; i < 12; i++) pick(colours[i % 3]);   // warm up caches
+                var me = System.Diagnostics.Process.GetCurrentProcess().Handle;
+                int gdi = (int)GetGuiResources(me, 0), user = (int)GetGuiResources(me, 1);
+                for (int i = 0; i < 120; i++) pick(colours[i % 3]);
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+                int gdiMore = (int)GetGuiResources(me, 0) - gdi, userMore = (int)GetGuiResources(me, 1) - user;
+                Check(gdiMore < 40 && userMore < 20, "120 accent changes leak no icon handles (GDI " + gdiMore + ", USER " + userMore + ")");
+            });
+        }
+        finally
+        {
+            Theme.SetAccent(before);
+            Motion.Headless = false;
+        }
     }
 
     // ------------------------------------------------------------ the accent colour reaches everything

@@ -164,6 +164,7 @@ namespace Pulp
                 else if (m.Msg == 0x0312) app.OnHotkey();
                 else if (m.Msg == Native.WM_SHOWPULP) app.OpenFromTray();
                 else if (m.Msg == Native.WM_EXITPULP) app.ExitSoon();
+                else if (m.Msg == 0x0016 /* WM_ENDSESSION */ && m.WParam != IntPtr.Zero) app.OnSessionEnd();
             }
             catch (Exception ex) { Log.Crash(ex); }
             base.WndProc(ref m);
@@ -666,8 +667,10 @@ namespace Pulp
                 return false;
             }
 
-            var choice = DataDir.Choice.UseExisting;
-            if (found != null)
+            // an empty side is settled without a question; only two real histories need one
+            var step = DataDir.Decide(Store.Count(), found);
+            var choice = step == DataDir.Step.Replace ? DataDir.Choice.Replace : DataDir.Choice.UseExisting;
+            if (step == DataDir.Step.Ask)
             {
                 int pick = Modal(() => ChoiceDialog.Ask(parent, "This folder already has Pulp history", found.DbPath,
                     "Use existing history switches to it without changing it. Your current history stays where it is now.\n\n"
@@ -719,7 +722,48 @@ namespace Pulp
                 Modal(() => MessageBox.Show(parent, "Couldn't change the data folder: " + failed + "\n\nYour history is still in " + current, "Change folder", MessageBoxButtons.OK, MessageBoxIcon.Error));
                 return false;
             }
-            Balloon("Pulp", (found != null && choice == DataDir.Choice.UseExisting ? "Now using the history in " : "Data folder moved to ") + root, ToolTipIcon.None, OpenDataFolder);
+            Balloon("Pulp", found != null && choice == DataDir.Choice.UseExisting ? "Loaded existing history from folder" : "Data folder moved to " + root, ToolTipIcon.None, OpenDataFolder);
+            return true;
+        }
+
+        public static string Describe(DataDir.Backup b) =>
+            b.When.ToString("d MMM yyyy, HH:mm", System.Globalization.CultureInfo.InvariantCulture) + " · "
+            + b.Items.ToString("N0") + (b.Items == 1 ? " item" : " items") + " · " + PulpPanel.FmtSize(b.Bytes);
+
+        // Settings > History > Restore backup: one confirmation (or a pick, if there are several), then it's back
+        public bool RestoreBackup(IWin32Window owner)
+        {
+            var backups = DataDir.FindBackups(DataDir.Active).Take(4).ToList();
+            if (backups.Count == 0) return false;
+            bool one = backups.Count == 1;
+            var buttons = (one ? new[] { "Restore backup" } : backups.Select(Describe).ToArray()).Concat(new[] { "Cancel" }).ToArray();
+            int pick = Modal(() => ChoiceDialog.Ask(owner, one ? "Restore this backup?" : "Which backup should be restored?",
+                one ? backups[0].Path : DataDir.HistoryDir(DataDir.Active),
+                (one ? "Your history goes back to " + Describe(backups[0]) + ".\n\n" : "") + "What you have now is saved first, so nothing is lost.",
+                buttons));
+            if (pick < 0 || pick >= backups.Count) return false;
+
+            bool wasPaused = S.Paused;
+            S.Paused = true;
+            captureTimer.Stop();
+            worker.Flush();
+            Panel.PrepareStoreSwap();
+            Store.FlushAndClose();
+
+            string failed = null;
+            try { DataDir.Restore(DataDir.Active, backups[pick].Path); }
+            catch (Exception ex) { Log.Crash(ex); failed = ex.Message; }
+            try { Store = OpenStore(); }
+            catch (Exception ex) { Log.Crash(ex); failed = failed ?? ex.Message; }
+            S.Paused = wasPaused;
+            Panel.SetStore(Store);
+            settingsForm?.RefreshDataDir();
+            if (failed != null)
+            {
+                Modal(() => MessageBox.Show(owner, "Couldn't restore the backup: " + failed, "Restore backup", MessageBoxButtons.OK, MessageBoxIcon.Error));
+                return false;
+            }
+            Balloon("Pulp", "Restored clipboard history from backup", ToolTipIcon.None, OpenFromTray);
             return true;
         }
 
@@ -863,6 +907,14 @@ namespace Pulp
             t.Start();
         }
 
+        // Windows is shutting down or signing out: Exit never runs, so flush the history here
+        public void OnSessionEnd()
+        {
+            captureTimer.Stop();
+            worker.Flush();
+            Store.FlushAndClose();
+        }
+
         void Exit()
         {
             settingsForm?.Close();
@@ -870,8 +922,12 @@ namespace Pulp
             Panel.AllowClose = true;
             fgHook?.Dispose();
             tray.Visible = false;
+            captureTimer.Stop();
             msg.Dispose();
+            Panel.Hide();
+            worker.Flush();        // a copy being saved right now finishes first
             worker.Dispose();
+            Store.FlushAndClose(); // everything in the -wal goes into pulp-history.db
             ExitThread();
         }
 

@@ -57,13 +57,23 @@ namespace Pulp
             catch { return false; }
         }
 
-        // The "Pulp Data" folder for whatever was picked. Picking Pulp Data itself, something inside it,
+        // The data folder for whatever was picked. Picking Pulp Data itself, something inside it,
         // or a folder that already holds one reuses it: never Pulp Data\Pulp Data.
         public static string ResolveRoot(string picked)
         {
             string full = Normalize(picked);
-            for (var d = new DirectoryInfo(full); d != null; d = d.Parent)
-                if (string.Equals(d.Name, RootName, StringComparison.OrdinalIgnoreCase)) return Normalize(d.FullName);
+            // a folder that already holds History\pulp-history.db is a data folder, whatever it is called
+            if (File.Exists(DbPath(full))) return full;
+            var dir = new DirectoryInfo(full);
+            if (dir.Parent != null && string.Equals(dir.Name, "History", StringComparison.OrdinalIgnoreCase) && File.Exists(Path.Combine(full, "pulp-history.db")))
+                return Normalize(dir.Parent.FullName);
+            for (var d = dir; d != null; d = d.Parent)
+                if (string.Equals(d.Name, RootName, StringComparison.OrdinalIgnoreCase))
+                {
+                    string root = Normalize(d.FullName), nested = Path.Combine(root, RootName);
+                    // already nested by hand: open the one that has the history
+                    return !File.Exists(DbPath(root)) && File.Exists(DbPath(nested)) ? nested : root;
+                }
             return Path.Combine(full, RootName);
         }
 
@@ -108,10 +118,15 @@ namespace Pulp
         }
 
         // The 1.6 layout. Outside %APPDATA%\Pulp a file called history.db could be anyone's,
-        // so Pulp's two picture folders must be next to it.
-        public static bool HasLegacy(string dir) =>
-            File.Exists(Path.Combine(dir, "history.db"))
-            && (PathsEqual(dir, AppDir) || (Directory.Exists(Path.Combine(dir, "images")) && Directory.Exists(Path.Combine(dir, "thumbs"))));
+        // so Pulp's two picture folders must be next to it, or it must read as a Pulp history.
+        public static bool HasLegacy(string dir)
+        {
+            string db = Path.Combine(dir, "history.db");
+            return File.Exists(db)
+                && (PathsEqual(dir, AppDir)
+                    || (Directory.Exists(Path.Combine(dir, "images")) && Directory.Exists(Path.Combine(dir, "thumbs")))
+                    || Store.CountItems(db) >= 0);
+        }
 
         // a history database in the folder that was picked, in either layout
         public static Found FindExisting(string picked)
@@ -126,6 +141,19 @@ namespace Pulp
 
         // ------------------------------------------------------------ Change folder
         public enum Choice { UseExisting, Replace, Cancel }
+
+        public enum Step { Move, Load, Replace, Ask }
+
+        // What Change folder should do without being told. It only asks when both places have a history.
+        public static Step Decide(long currentItems, Found found)
+        {
+            if (found == null) return Step.Move;
+            long theirs = Store.CountItems(found.DbPath);
+            if (theirs < 0) return Step.Ask;           // can't tell what is in it
+            if (currentItems == 0) return Step.Load;   // nothing here to lose
+            if (theirs == 0) return Step.Replace;      // nothing there: bring this one (theirs is still kept as .bak)
+            return Step.Ask;
+        }
 
         // Everything Change folder does with files. The choice only matters when the picked folder
         // already has a history. Returns the folder to use from now on, or null for Cancel.
@@ -177,14 +205,13 @@ namespace Pulp
             };
             try
             {
-                File.Move(found.DbPath, bak);
-                done.Add(Tuple.Create(found.DbPath, bak));
-                if (File.Exists(found.DbPath + "-wal"))
-                {
-                    File.Move(found.DbPath + "-wal", bak + "-wal");
-                    done.Add(Tuple.Create(found.DbPath + "-wal", bak + "-wal"));
-                }
-                try { File.Delete(found.DbPath + "-shm"); } catch { }
+                Store.Checkpoint(found.DbPath);   // so the backup is complete on its own
+                foreach (var ext in new[] { "", "-wal", "-shm" })
+                    if (File.Exists(found.DbPath + ext))
+                    {
+                        File.Move(found.DbPath + ext, bak + ext);
+                        done.Add(Tuple.Create(found.DbPath + ext, bak + ext));
+                    }
                 // the old history keeps its own pictures, or the clean-up would later delete them
                 if (found.LegacyDir == null && Directory.Exists(ImagesDir(root)))
                 {
@@ -221,6 +248,7 @@ namespace Pulp
             if (err != null) throw new InvalidOperationException(err);
             if (File.Exists(DbPath(toRoot))) throw new InvalidOperationException("That folder already has a Pulp history.");
             EnsureLayout(toRoot);
+            Store.Checkpoint(DbPath(fromRoot));
 
             var files = new List<Tuple<string, string>>();
             foreach (var f in Pictures(ImagesDir(fromRoot))) files.Add(Tuple.Create(f, Path.Combine(ImagesDir(toRoot), Path.GetFileName(f))));
@@ -228,7 +256,9 @@ namespace Pulp
             foreach (var f in new[] { SettingsPath(fromRoot), RulesPath(fromRoot), CrashPath(fromRoot) })
                 if (File.Exists(f)) files.Add(Tuple.Create(f, Path.Combine(ConfigDir(toRoot), Path.GetFileName(f))));
             string db = DbPath(fromRoot), newDb = DbPath(toRoot), partial = newDb + ".partial";
-            if (File.Exists(db + "-wal")) files.Add(Tuple.Create(db + "-wal", newDb + "-wal"));
+            // if the checkpoint couldn't finish, the companions go too
+            foreach (var ext in new[] { "-wal", "-shm" })
+                if (File.Exists(db + ext)) files.Add(Tuple.Create(db + ext, newDb + ext));
             if (File.Exists(db)) files.Add(Tuple.Create(db, partial));   // renamed last: a half copy is never mistaken for a history
 
             var created = new List<string>();
@@ -263,7 +293,6 @@ namespace Pulp
 
             // everything is safely at the new place
             foreach (var pair in files) try { File.Delete(pair.Item1); } catch { }
-            try { File.Delete(db + "-shm"); } catch { }
             try { if (!File.Exists(db)) File.Delete(Path.Combine(fromRoot, MarkerName)); } catch { }
             DeleteEmpty(ThumbsDir(fromRoot), ImagesDir(fromRoot), HistoryDir(fromRoot), ConfigDir(fromRoot), fromRoot);
         }
@@ -297,7 +326,9 @@ namespace Pulp
                         else File.Move(f, to);
                         moved.Add(Tuple.Create(f, to));
                     }
-                if (File.Exists(oldDb + "-wal")) File.Copy(oldDb + "-wal", newDb + "-wal", true);   // the newest copies live here
+                Store.Checkpoint(oldDb);
+                foreach (var ext in new[] { "-wal", "-shm" })   // anything not checkpointed lives here
+                    if (File.Exists(oldDb + ext)) File.Copy(oldDb + ext, newDb + ext, true);
                 File.Copy(oldDb, partial, true);
                 if (new FileInfo(oldDb).Length != new FileInfo(partial).Length) throw new IOException("Copied file size mismatch for history.db");
                 File.Move(partial, newDb);
@@ -306,6 +337,7 @@ namespace Pulp
             {
                 try { File.Delete(partial); } catch { }
                 try { File.Delete(newDb + "-wal"); } catch { }
+                try { File.Delete(newDb + "-shm"); } catch { }
                 for (int i = moved.Count - 1; i >= 0; i--) try { File.Move(moved[i].Item2, moved[i].Item1); } catch { }
                 throw;
             }
@@ -314,12 +346,131 @@ namespace Pulp
             {
                 string bak = Free(Path.Combine(HistoryDir(root), "before-1.7-history.db"), ".bak");
                 File.Move(oldDb, bak);
-                if (File.Exists(oldDb + "-wal")) File.Move(oldDb + "-wal", bak + "-wal");
-                File.Delete(oldDb + "-shm");
+                foreach (var ext in new[] { "-wal", "-shm" })
+                    if (File.Exists(oldDb + ext)) File.Move(oldDb + ext, bak + ext);
             }
             catch { }   // leaving the old file where it was loses nothing
             DeleteEmpty(Path.Combine(legacyDir, "images"), Path.Combine(legacyDir, "thumbs"));
             return true;
+        }
+
+        // ------------------------------------------------------------ backups
+        public sealed class Backup
+        {
+            public string Path;
+            public long Bytes;      // the .bak and its -wal together
+            public long Items;
+            public DateTime When;
+        }
+
+        // every .bak in History\ that holds at least one clip, newest first
+        public static List<Backup> FindBackups(string root)
+        {
+            var list = new List<Backup>();
+            string dir = HistoryDir(root);
+            if (!Directory.Exists(dir)) return list;
+            foreach (var f in Directory.GetFiles(dir))
+            {
+                if (!f.EndsWith(".bak", StringComparison.OrdinalIgnoreCase)) continue;
+                long items = Store.CountItems(f);
+                if (items <= 0) continue;
+                var db = new FileInfo(f);
+                var wal = new FileInfo(f + "-wal");
+                list.Add(new Backup
+                {
+                    Path = f,
+                    Items = items,
+                    Bytes = db.Length + (wal.Exists ? wal.Length : 0),
+                    When = wal.Exists && wal.LastWriteTime > db.LastWriteTime ? wal.LastWriteTime : db.LastWriteTime,
+                });
+            }
+            return list.OrderByDescending(b => b.When).ToList();
+        }
+
+        static readonly Regex BackupStamp = new Regex(@"^(?:replaced|before-restore)-(\d{8}-\d{6})", RegexOptions.IgnoreCase);
+        static string PicturesAside(string root, string stamp) => ImagesDir(root) + " (replaced " + stamp + ")";
+
+        // Makes a backup the history again. The one in use is saved as before-restore-*.db.bak first, and the
+        // chosen backup stays where it is. Callers close the database first. Returns where the old one went
+        // (null if there was none). On any failure the current history is left as it was.
+        public static string Restore(string root, string bak)
+        {
+            if (Store.CountItems(bak) < 0) throw new IOException("That backup can't be read.");
+            EnsureLayout(root);
+            string db = DbPath(root), staged = Path.Combine(HistoryDir(root), "restoring.db");
+            var exts = new[] { "", "-wal", "-shm" };
+            Action clearStaged = () => { foreach (var ext in exts) try { File.Delete(staged + ext); } catch { } };
+            clearStaged();
+
+            var moved = new List<Tuple<string, string>>();
+            string aside = null;
+            string stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
+            try
+            {
+                // work on a copy: the backup's -wal is written into it before it becomes the history
+                foreach (var ext in exts)
+                    if (File.Exists(bak + ext)) File.Copy(bak + ext, staged + ext);
+                if (!Store.Checkpoint(staged)) throw new IOException("That backup can't be opened.");
+
+                if (File.Exists(db))
+                {
+                    Store.Checkpoint(db);
+                    aside = Free(Path.Combine(HistoryDir(root), "before-restore-" + stamp), ".db.bak");
+                }
+                foreach (var ext in exts)   // also clears away a stray -wal that has no database
+                    if (File.Exists(db + ext))
+                    {
+                        string to = (aside ?? Free(Path.Combine(HistoryDir(root), "before-restore-" + stamp), ".db.bak")) + ext;
+                        File.Move(db + ext, to);
+                        moved.Add(Tuple.Create(db + ext, to));
+                    }
+                foreach (var ext in exts)
+                    if (File.Exists(staged + ext))
+                    {
+                        File.Move(staged + ext, db + ext);
+                        moved.Add(Tuple.Create(staged + ext, db + ext));
+                    }
+            }
+            catch
+            {
+                for (int i = moved.Count - 1; i >= 0; i--) try { File.Move(moved[i].Item2, moved[i].Item1); } catch { }
+                clearStaged();
+                throw;
+            }
+
+            try { SwapPictures(root, bak, aside, stamp); }
+            catch (Exception ex) { Log.Crash(ex); }   // the text history is restored either way
+            return aside;
+        }
+
+        // Pictures only the old history uses are set aside with it (or the clean-up would delete them),
+        // and a backup that had set its own pictures aside gets them back.
+        static void SwapPictures(string root, string bak, string aside, string stamp)
+        {
+            var wanted = Store.PictureNames(DbPath(root));
+            if (aside != null && File.Exists(aside))
+            {
+                // reading the names must not leave -wal / -shm files next to the new backup
+                var old = Store.PictureNames(aside);
+                string to = PicturesAside(root, stamp);
+                foreach (var name in old.Where(n => !wanted.Contains(n) && IsPulpPicture(n)))
+                    foreach (var pair in new[] { Tuple.Create(ImagesDir(root), to), Tuple.Create(ThumbsDir(root), Path.Combine(to, "Thumbnails")) })
+                    {
+                        string from = Path.Combine(pair.Item1, name), dest = Path.Combine(pair.Item2, name);
+                        if (!File.Exists(from) || File.Exists(dest)) continue;
+                        Directory.CreateDirectory(pair.Item2);
+                        File.Move(from, dest);
+                    }
+            }
+            var m = BackupStamp.Match(Path.GetFileName(bak));
+            if (!m.Success) return;
+            string kept = PicturesAside(root, m.Groups[1].Value);
+            foreach (var pair in new[] { Tuple.Create(kept, ImagesDir(root)), Tuple.Create(Path.Combine(kept, "Thumbnails"), ThumbsDir(root)) })
+                foreach (var f in Pictures(pair.Item1))
+                {
+                    string dest = Path.Combine(pair.Item2, Path.GetFileName(f));
+                    if (wanted.Contains(Path.GetFileName(f)) && !File.Exists(dest)) File.Copy(f, dest);
+                }
         }
 
         // 1.6 kept settings.ini, crash.log and link-rules.txt loose in %APPDATA%\Pulp

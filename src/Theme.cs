@@ -384,10 +384,10 @@ namespace Pulp
 
         // a new window icon in the current accent, or null for tangerine (windows then use the exe's own icon).
         // Whoever asks owns it and disposes it.
-        public static System.Drawing.Icon NewAccentIcon()
+        public static System.Drawing.Icon NewAccentIcon(int px = 64)
         {
             if (IsDefaultAccent) return null;
-            using (var bmp = RenderLogo(64))
+            using (var bmp = RenderLogo(px))
             {
                 IntPtr h = bmp.GetHicon();
                 try { using (var tmp = System.Drawing.Icon.FromHandle(h)) return (System.Drawing.Icon)tmp.Clone(); }
@@ -396,22 +396,41 @@ namespace Pulp
         }
     }
 
-    // keeps one window's title bar and taskbar icon in the accent colour
+    // keeps one window's title bar, taskbar and Alt+Tab icon in the accent colour.
+    // Each window owns its copies, so closing one never takes another's icon with it.
     sealed class WindowIcon : IDisposable
     {
-        Icon own;
+        const int WM_SETICON = 0x0080;
+        Icon own, small;
 
         public void Apply(Form f, Icon original)
         {
-            Icon next = null;
-            try { next = Theme.NewAccentIcon(); }
+            Icon next = null, nextSmall = null;
+            try
+            {
+                next = Theme.NewAccentIcon();
+                if (next != null) nextSmall = Theme.NewAccentIcon(Math.Max(16, SystemInformation.SmallIconSize.Width));
+                else next = (Icon)original.Clone();   // tangerine: this window's copy of the exe's own icon
+            }
             catch (Exception ex) { Log.Crash(ex); }   // the original icon is a fine fallback
-            f.Icon = next ?? original;
-            own?.Dispose();   // only after the window has let go of it
+            Icon oldOwn = own, oldSmall = small;
             own = next;
+            small = nextSmall;
+            f.Icon = next ?? original;
+            Push(f);
+            oldOwn?.Dispose();   // only after the window has let go of them
+            oldSmall?.Dispose();
         }
 
-        public void Dispose() { own?.Dispose(); own = null; }
+        // tells Windows directly, so the taskbar button changes at once. Also needed when the window handle is made.
+        public void Push(Form f)
+        {
+            if (!f.IsHandleCreated || f.Icon == null) return;
+            Native.SendMessage(f.Handle, WM_SETICON, (IntPtr)1 /* ICON_BIG */, f.Icon.Handle);
+            Native.SendMessage(f.Handle, WM_SETICON, IntPtr.Zero /* ICON_SMALL */, (small ?? f.Icon).Handle);
+        }
+
+        public void Dispose() { own?.Dispose(); small?.Dispose(); own = small = null; }
     }
 
     enum ThemeMode { Dark, Oled, Light }

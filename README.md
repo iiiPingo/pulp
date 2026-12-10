@@ -3,6 +3,13 @@
 <p align="center">Clipboard history and link cleaner for Windows.</p>
 <p align="center"><a href="../../releases/latest"><b>Download the latest release</b></a></p>
 
+## New in 1.7.1
+- Change folder now loads an existing history by itself when yours is empty. It only asks when both have one.
+- New Restore backup button in Settings > History.
+- Fixed: recent copies could be left behind in a side file when Pulp closed.
+- Fixed: menu text sat too high in its row.
+- The taskbar and Alt+Tab icon follow the accent colour right away.
+
 ## New in 1.7.0
 - Fixed: changing the data folder could replace an older history with an empty one. Pulp now asks first.
 - Fixed: restoring settings could make Pulp forget your data folder.

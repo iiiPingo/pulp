@@ -94,7 +94,8 @@ namespace Pulp
             db.Exec("CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT)");
         }
 
-        // before moving or switching folders: everything in the -wal goes into the database, then every handle is closed
+        // on exit and before moving, switching or restoring: everything in the -wal goes into the database,
+        // then every handle is closed
         public void FlushAndClose()
         {
             lock (db.Gate)   // waits for a query running on another thread
@@ -105,6 +106,57 @@ namespace Pulp
         }
 
         public void Dispose() => db.Dispose();
+
+        // ------------------------------------------------------------ database files that aren't open
+        // Puts everything waiting in the -wal into the database file itself (closing then removes the -wal and -shm).
+        // False if there is no file or it couldn't all be written; the companions then still have to travel with it.
+        public static bool Checkpoint(string dbPath)
+        {
+            if (!File.Exists(dbPath)) return false;
+            try
+            {
+                using (var d = new SqliteDb(dbPath))
+                using (var st = d.Prepare("PRAGMA wal_checkpoint(TRUNCATE)"))
+                    return st.Step() && st.Long(0) == 0;
+            }
+            catch (Exception ex) { Log.Crash(ex); return false; }
+        }
+
+        // How many clips a history file holds (its -wal included), or -1 if it isn't a readable Pulp history.
+        // It looks at a temporary copy, so the original is never changed.
+        public static long CountItems(string dbPath)
+        {
+            string tmp = null;
+            try
+            {
+                var head = new byte[15];
+                using (var f = new FileStream(dbPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                    if (f.Read(head, 0, head.Length) != head.Length || Encoding.ASCII.GetString(head) != "SQLite format 3") return -1;
+                tmp = Path.Combine(Path.GetTempPath(), "Pulp-look-" + Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(tmp);
+                string copy = Path.Combine(tmp, "history.db");
+                File.Copy(dbPath, copy);
+                if (File.Exists(dbPath + "-wal")) File.Copy(dbPath + "-wal", copy + "-wal");
+                using (var d = new SqliteDb(copy))
+                    return d.Scalar("SELECT count(*) FROM items WHERE kind IS NOT NULL AND hash IS NOT NULL AND pinned IS NOT NULL");
+            }
+            catch { return -1; }
+            finally { if (tmp != null) try { Directory.Delete(tmp, true); } catch { } }
+        }
+
+        // the picture files a closed history refers to
+        public static HashSet<string> PictureNames(string dbPath)
+        {
+            var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            try
+            {
+                using (var d = new SqliteDb(dbPath))
+                using (var st = d.Prepare("SELECT img FROM items WHERE img IS NOT NULL"))
+                    while (st.Step()) names.Add(st.Text(0));
+            }
+            catch (Exception ex) { Log.Crash(ex); }
+            return names;
+        }
 
         public static string Sha1(byte[] data)
         {
