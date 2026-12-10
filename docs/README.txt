@@ -1,7 +1,14 @@
-Pulp 1.7.0
+Pulp 1.7.1
 Clipboard history and link cleaner for Windows.
 
 Run Pulp.exe. Ctrl+Alt+V opens it.
+
+New in 1.7.1:
+- Change folder now loads an existing history by itself when yours is empty. It only asks when both have one
+- New Restore backup button in Settings > History
+- Fixed: recent copies could be left behind in a side file when Pulp closed
+- Fixed: menu text sat too high in its row
+- The taskbar and Alt+Tab icon follow the accent colour right away
 
 New in 1.7.0:
 - Fixed: changing the data folder could replace an older history with an empty one. Pulp now asks first: use the history that is there, replace it (the old one is kept as a .bak file), or cancel
