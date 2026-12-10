@@ -33,6 +33,8 @@ static class UnitTests
         FontScopeChecks();
         AccentChecks();
         RecoveryChecks();
+        FilterAndHealthChecks();
+        FilterPanelChecks();
         RestoreButtonChecks();
         MenuCentreChecks();
         WindowIconChecks();
@@ -812,6 +814,208 @@ static class UnitTests
             DataDir.Active = null;
             try { Directory.Delete(t, true); } catch { }
         }
+    }
+
+    // ------------------------------------------------------------ filters and a history that checks and repairs itself
+    static string Hex(char c) => new string(c, 40);
+
+    // text, link, file and image rows, closed cleanly
+    static void MakeMixed(string root, int each)
+    {
+        var s = new Store(root);
+        for (int i = 0; i < each; i++)
+        {
+            s.AddText("plain note " + i, Kind.Text, null, null, "Test");
+            s.AddText("https://example.com/page" + i, Kind.Link, null, null, "Test");
+            s.AddFiles(new[] { @"C:\docs\file" + i + ".txt" }, "Test");
+            string h = new string("0123456789abcdef"[i % 16], 39) + (char)('a' + i / 16);
+            File.WriteAllBytes(s.ImagePath(h + ".png"), new byte[] { 1, 2, 3 });
+            s.AddImage(h, h + ".png", 10 + i, 10, 3, "Test");
+        }
+        s.FlushAndClose();
+    }
+
+    // overwrites the page of one index with the page of another: the table is fine, that index now lies
+    static void BreakIndex(string root, string victim, string donor)
+    {
+        string path = DataDir.DbPath(root);
+        long pageSize, vPage, dPage;
+        using (var d = new SqliteDb(path))
+        {
+            pageSize = d.Scalar("PRAGMA page_size");
+            vPage = d.Scalar("SELECT rootpage FROM sqlite_master WHERE name=?", victim);
+            dPage = d.Scalar("SELECT rootpage FROM sqlite_master WHERE name=?", donor);
+        }
+        var bytes = File.ReadAllBytes(path);
+        Buffer.BlockCopy(bytes, (int)((dPage - 1) * pageSize), bytes, (int)((vPage - 1) * pageSize), (int)pageSize);
+        File.WriteAllBytes(path, bytes);
+    }
+
+    static void FilterAndHealthChecks()
+    {
+        string t = Temp("health");
+        string appBefore = DataDir.AppDirOverride;
+        try
+        {
+            DataDir.AppDirOverride = Path.Combine(t, "app");
+
+            // every filter returns its own kind and nothing else, and "Images" with no images is empty, never text
+            string only = Path.Combine(t, "only", "Pulp Data");
+            var texts = new Store(only);
+            for (int i = 0; i < 90; i++) texts.AddText("note " + i, Kind.Text, null, null, "Test");
+            Check(texts.List("is:image", 0, 80).Count == 0, "the Images filter shows no text when there are no images");
+            Check(texts.List("is:text", 0, 80).Count == 80 && texts.List("is:text", 80, 80).Count == 10, "the Text filter pages through all text");
+            texts.FlushAndClose();
+
+            string mixed = Path.Combine(t, "mixed", "Pulp Data");
+            MakeMixed(mixed, 20);
+            var m = new Store(mixed);
+            foreach (var pair in new[] { Tuple.Create("is:text", Kind.Text), Tuple.Create("is:link", Kind.Link), Tuple.Create("is:file", Kind.Files), Tuple.Create("is:image", Kind.Image) })
+            {
+                var list = m.List(pair.Item1, 0, 80);
+                Check(list.Count == 20 && list.All(i => i.Kind == pair.Item2), pair.Item1 + " returns its 20 and only those");
+            }
+            Check(m.List("", 0, 200).Count == 80 && m.List("is:image note", 0, 80).Count == 0, "All shows everything, and a filter combined with a word still filters");
+            long id = m.List("is:link", 0, 1)[0].Id;
+            m.SetPinned(id, true);
+            Check(m.List("is:pinned", 0, 10).Select(i => i.Id).SequenceEqual(new[] { id }), "the Pinned filter shows only pinned rows");
+            m.FlushAndClose();
+
+            // a table made by an older Pulp (columns missing) is completed instead of failing
+            string old = Path.Combine(t, "old", "Pulp Data");
+            DataDir.EnsureLayout(old);
+            using (var d = new SqliteDb(DataDir.DbPath(old)))
+            {
+                d.Exec("CREATE TABLE items(id INTEGER PRIMARY KEY, kind INTEGER NOT NULL, ts INTEGER NOT NULL, created INTEGER NOT NULL, hash TEXT NOT NULL, text TEXT)");
+                d.Exec("INSERT INTO items(kind, ts, created, hash, text) VALUES(0, 1, 1, 't:a', 'kept from an old version')");
+            }
+            var o = new Store(old);
+            o.AddImage(Hex('e'), Hex('e') + ".png", 1, 1, 1, "Test");
+            Check(o.List("", 0, 10).Count == 2 && o.List("is:image", 0, 10).Count == 1 && o.List("is:text", 0, 10).Single().Preview == "kept from an old version",
+                "an older table gets its missing columns and keeps its clips");
+            o.FlushAndClose();
+
+            // an index that disagrees with its table is found at once after a crash or a copy, and rebuilt
+            string bad = Path.Combine(t, "bad", "Pulp Data");
+            MakeMixed(bad, 12);
+            BreakIndex(bad, "ix_kind", "ix_order");
+            var v = new Store(bad, verify: true);
+            Check(v.Repaired, "a checked open notices a lying index and rebuilds it");
+            Check(v.List("is:image", 0, 80).Count == 12 && v.List("is:image", 0, 80).All(i => i.Kind == Kind.Image) && v.List("is:text", 0, 80).Count == 12,
+                "after the repair every filter is right again");
+            v.FlushAndClose();
+            var again = new Store(bad, verify: true);
+            Check(!again.Repaired, "and the repaired history passes its next check");
+            again.FlushAndClose();
+
+            // closed cleanly: opened fast; killed (the flag is still 'open'): checked first
+            string killed = Path.Combine(t, "killed", "Pulp Data");
+            MakeMixed(killed, 12);
+            BreakIndex(killed, "ix_kind", "ix_order");
+            var k = new Store(killed);
+            Check(!k.Repaired, "a history that closed cleanly is not checked again on every start");
+            k.FlushAndClose();
+            using (var d = new SqliteDb(DataDir.DbPath(killed))) d.Exec("INSERT OR REPLACE INTO meta(k, v) VALUES('clean', '0')");
+            var k2 = new Store(killed);
+            Check(k2.Repaired && k2.List("is:image", 0, 80).Count == 12, "a history that wasn't closed cleanly is checked, and repaired, before it is used");
+            k2.FlushAndClose();
+
+            // even a lying index that nobody checked can't put a wrong row under a filter
+            string liar = Path.Combine(t, "liar", "Pulp Data");
+            MakeMixed(liar, 12);
+            BreakIndex(liar, "ix_kind", "ix_order");
+            var l = new Store(liar);
+            foreach (var w in new[] { "is:image", "is:text", "is:link", "is:file" })
+            {
+                var kind = w == "is:image" ? Kind.Image : w == "is:text" ? Kind.Text : w == "is:link" ? Kind.Link : Kind.Files;
+                Check(l.List(w, 0, 80).All(i => i.Kind == kind), w + " never shows another kind, even with a broken index");
+            }
+            l.Reindex();
+            Check(l.List("is:image", 0, 80).Count == 12 && l.List("is:text", 0, 80).Count == 12, "and a rebuild brings every row back under its filter");
+            l.FlushAndClose();
+
+            // salvage: every readable clip from a set-aside history lands in the new one, with its pins
+            string src = Path.Combine(t, "src", "Pulp Data");
+            MakeMixed(src, 10);
+            var sv = new Store(src);
+            sv.SetPinned(sv.List("is:text", 0, 1)[0].Id, true);
+            sv.FlushAndClose();
+            BreakIndex(src, "ix_hash", "ix_order");
+            string dst = Path.Combine(t, "dst", "Pulp Data");
+            var fresh = new Store(dst);
+            long copied = fresh.Salvage(DataDir.DbPath(src));
+            Check(copied == 40 && fresh.Count() == 40 && fresh.List("is:pinned", 0, 10).Count == 1 && fresh.List("is:image", 0, 80).Count == 10,
+                "a damaged history gives back every clip it can still read (" + copied + " of 40)");
+            fresh.FlushAndClose();
+
+            // a copy that is the right size but not the same history is caught before the original is touched
+            string from = Path.Combine(t, "move-from", "Pulp Data"), to = Path.Combine(t, "move-to", "Pulp Data");
+            MakeMixed(from, 5);
+            byte[] before = File.ReadAllBytes(DataDir.DbPath(from));
+            bool threw = false;
+            try
+            {
+                DataDir.Move(from, to, (a, b) =>
+                {
+                    if (b.EndsWith(".partial")) File.WriteAllBytes(b, Enumerable.Repeat((byte)0x5A, (int)new FileInfo(a).Length).ToArray());
+                    else File.Copy(a, b);
+                });
+            }
+            catch (IOException) { threw = true; }
+            Check(threw && Same(DataDir.DbPath(from), before) && !File.Exists(DataDir.DbPath(to)), "a move whose copy doesn't hold the same clips is undone and the history stays where it was");
+            DataDir.Move(from, to);
+            Check(Tag(to, out long moved) == null && moved == 20, "a good move arrives with every clip (" + moved + " of 20)");
+        }
+        finally
+        {
+            DataDir.AppDirOverride = appBefore;
+            DataDir.Active = null;
+            try { Directory.Delete(t, true); } catch { }
+        }
+    }
+
+    // the list on screen always belongs to the filter shown
+    static void FilterPanelChecks()
+    {
+        Motion.Headless = true;
+        System.Threading.SynchronizationContext.SetSynchronizationContext(new System.Windows.Forms.WindowsFormsSynchronizationContext());
+        WithWindows("filters", (app, panel) =>
+        {
+            var store = app.Store;
+            for (int i = 0; i < 6; i++)
+            {
+                store.AddText("note " + i, Kind.Text, null, null, "Test");
+                string h = new string((char)('a' + i), 40);
+                File.WriteAllBytes(store.ImagePath(h + ".png"), new byte[] { 1 });
+                store.AddImage(h, h + ".png", 8, 8, 1, "Test");
+            }
+            Func<List<Item>> rows = () => Field<List<Item>>(panel, "rows");
+            Action<Func<bool>> wait = done =>
+            {
+                for (int i = 0; i < 400 && !done(); i++) { System.Windows.Forms.Application.DoEvents(); System.Threading.Thread.Sleep(10); }
+            };
+            var reload = typeof(PulpPanel).GetMethod("Reload", Private);
+            var setFilter = typeof(PulpPanel).GetMethod("SetFilter", Private);
+            reload.Invoke(panel, new object[] { true, 0L });
+            Check(rows().Count == 12, "All lists everything");
+
+            setFilter.Invoke(panel, new object[] { 3 });   // Images
+            Check(rows().Count == 0, "switching filter never leaves the old rows under the new one");
+            wait(() => rows().Count > 0);
+            Check(rows().Count == 6 && rows().All(i => i.Kind == Kind.Image), "Images shows the 6 images and no text");
+
+            setFilter.Invoke(panel, new object[] { 1 });   // Text
+            wait(() => rows().Count > 0 && rows().All(i => i.Kind == Kind.Text));
+            Check(rows().Count == 6 && rows().All(i => i.Kind == Kind.Text), "Text shows the 6 notes and no images");
+
+            setFilter.Invoke(panel, new object[] { 4 });   // Files: none yet
+            wait(() => rows().Count == 0 && Field<string>(panel, "rowsQuery") == "is:file");
+            Check(rows().Count == 0 && Field<string>(panel, "rowsQuery") == "is:file", "a filter with nothing in it is empty, not the previous list");
+
+            setFilter.Invoke(panel, new object[] { 0 });
+            wait(() => rows().Count == 12);
+            Check(rows().Count == 12, "back on All everything is there");
+        });
     }
 
     // ------------------------------------------------------------ Lexend for the app, Inter / Noto for what was copied

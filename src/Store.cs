@@ -43,15 +43,31 @@ namespace Pulp
 
         public static long Now => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
-        // dir is a "Pulp Data" folder (DataDir.cs)
-        public Store(string dir)
+        // bump when the tables change: a history last written by another version is checked once on opening
+        const string SchemaVersion = "2";
+
+        // true when opening found the history damaged and repaired it in place (REINDEX)
+        public bool Repaired { get; private set; }
+
+        // dir is a "Pulp Data" folder (DataDir.cs).
+        // verify: check the file end to end even if it was closed cleanly (after a move, a restore or a migration).
+        public Store(string dir, bool verify = false)
         {
             Dir = dir;
             DataDir.EnsureLayout(dir);
             ImgDir = DataDir.ImagesDir(dir);
             ThumbDir = DataDir.ThumbsDir(dir);
             db = new SqliteDb(DataDir.DbPath(dir));
-            try { CreateSchema(); }
+            try
+            {
+                CreateSchema();
+                // "clean" is written when Pulp closes the history and cleared while it is open. Anything else
+                // (a crash, a kill, files copied around, another version) gets a full check before use.
+                bool clean = GetMeta("clean") == "1" && GetMeta("schema") == SchemaVersion;
+                if (verify || !clean) CheckHealth();
+                SetMeta("schema", SchemaVersion);
+                SetMeta("clean", "0");
+            }
             catch { db.Dispose(); throw; }   // let go of the file, so a damaged one can be set aside
         }
 
@@ -87,11 +103,98 @@ namespace Pulp
                 lines INTEGER NOT NULL DEFAULT 0,
                 len INTEGER NOT NULL DEFAULT 0,
                 ocr INTEGER NOT NULL DEFAULT 0)");
+            EnsureColumns();   // a table made by something older gets what is missing before the indexes need it
             db.Exec("CREATE UNIQUE INDEX IF NOT EXISTS ix_hash ON items(hash)");
             db.Exec("CREATE INDEX IF NOT EXISTS ix_order ON items(pinned, ts)");
             db.Exec("CREATE INDEX IF NOT EXISTS ix_kind ON items(kind, pinned, ts)");
             db.Exec("CREATE INDEX IF NOT EXISTS ix_rich ON items(ts) WHERE rich=1");
             db.Exec("CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT)");
+        }
+
+        // Every column the code reads must exist, whatever wrote the table first (an older Pulp, a half-finished copy).
+        static readonly string[][] Columns =
+        {
+            new[] { "kind", "INTEGER NOT NULL DEFAULT 0" }, new[] { "ts", "INTEGER NOT NULL DEFAULT 0" }, new[] { "created", "INTEGER NOT NULL DEFAULT 0" },
+            new[] { "pinned", "INTEGER NOT NULL DEFAULT 0" }, new[] { "hash", "TEXT" }, new[] { "text", "TEXT" }, new[] { "html", "BLOB" },
+            new[] { "rtf", "BLOB" }, new[] { "rich", "INTEGER NOT NULL DEFAULT 0" }, new[] { "original", "TEXT" }, new[] { "app", "TEXT" },
+            new[] { "img", "TEXT" }, new[] { "w", "INTEGER NOT NULL DEFAULT 0" }, new[] { "h", "INTEGER NOT NULL DEFAULT 0" },
+            new[] { "bytes", "INTEGER NOT NULL DEFAULT 0" }, new[] { "lines", "INTEGER NOT NULL DEFAULT 0" }, new[] { "len", "INTEGER NOT NULL DEFAULT 0" },
+            new[] { "ocr", "INTEGER NOT NULL DEFAULT 0" },
+        };
+
+        void EnsureColumns()
+        {
+            var have = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            lock (db.Gate)
+                using (var st = db.Prepare("PRAGMA table_info(items)"))
+                    while (st.Step()) have.Add(st.Text(1));
+            foreach (var c in Columns)
+                if (!have.Contains(c[0])) db.Exec("ALTER TABLE items ADD COLUMN " + c[0] + " " + c[1]);
+        }
+
+        bool IntegrityOk()
+        {
+            try
+            {
+                lock (db.Gate)
+                    using (var st = db.Prepare("PRAGMA integrity_check(1)"))
+                        return st.Step() && st.Text(0) == "ok";
+            }
+            catch (Exception ex) { Log.Crash(ex); return false; }
+        }
+
+        // Tables and indexes must agree: a filter that reads an index while the table says something else shows the
+        // wrong rows. Rebuilds every index first (cheap, loses nothing); only a file that is still broken throws,
+        // and the caller sets that one aside and salvages what it can (App.OpenStore).
+        void CheckHealth()
+        {
+            if (IntegrityOk()) return;
+            Log.Crash(new InvalidDataException("The history failed its integrity check; rebuilding its indexes."));
+            Reindex();
+            if (!IntegrityOk()) throw new InvalidDataException("database disk image is malformed (integrity check still failing after REINDEX)");
+            Repaired = true;
+        }
+
+        public void Reindex()
+        {
+            lock (db.Gate)
+            {
+                db.Exec("REINDEX");
+                try { db.Exec("PRAGMA wal_checkpoint(PASSIVE)"); } catch { }
+            }
+        }
+
+        // Copies every readable clip from a damaged history (closed, set aside) into this one, a block of ids at a time,
+        // so one bad page costs only the clips on it. Returns how many were copied.
+        public long Salvage(string brokenDb)
+        {
+            long copied = 0;
+            string cols = string.Join(", ", Columns.Select(c => c[0]));
+            try
+            {
+                lock (db.Gate)
+                {
+                    db.Exec("ATTACH DATABASE ? AS broken", brokenDb);
+                    try
+                    {
+                        long max = 0;
+                        try { max = db.Scalar("SELECT max(id) FROM broken.items NOT INDEXED"); } catch (Exception ex) { Log.Crash(ex); }
+                        const int Block = 200;
+                        for (long lo = 0; lo <= max; lo += Block)
+                        {
+                            try
+                            {
+                                copied += db.Exec("INSERT OR IGNORE INTO main.items(id, " + cols + ") SELECT id, " + cols
+                                    + " FROM broken.items NOT INDEXED WHERE id>=? AND id<? AND hash IS NOT NULL", lo, lo + Block);
+                            }
+                            catch (Exception ex) { Log.Crash(ex); }
+                        }
+                    }
+                    finally { try { db.Exec("DETACH DATABASE broken"); } catch (Exception ex) { Log.Crash(ex); } }
+                }
+            }
+            catch (Exception ex) { Log.Crash(ex); }
+            return copied;
         }
 
         // on exit and before moving, switching or restoring: everything in the -wal goes into the database,
@@ -100,6 +203,7 @@ namespace Pulp
         {
             lock (db.Gate)   // waits for a query running on another thread
             {
+                try { db.Exec("INSERT OR REPLACE INTO meta(k, v) VALUES('clean', '1')"); } catch (Exception ex) { Log.Crash(ex); }
                 try { db.Exec("PRAGMA wal_checkpoint(TRUNCATE)"); } catch (Exception ex) { Log.Crash(ex); }   // the -wal is moved too, so nothing is lost
                 db.Dispose();
             }
@@ -285,14 +389,17 @@ namespace Pulp
         };
 
         // newest first, pinned on top; every word of the query must match somewhere
-        public List<Item> List(string query, int offset, int limit)
+        public List<Item> List(string query, int offset, int limit) => List(query, offset, limit, true);
+
+        List<Item> List(string query, int offset, int limit, bool mayRepair)
         {
             var where = new List<string>();
             var args = new List<object>();
             bool pinnedOnly = false;
+            Kind? onlyKind = null;
             foreach (var w in (query ?? "").Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries))
             {
-                if (KindWords.TryGetValue(w, out Kind k)) { where.Add("kind=?"); args.Add((int)k); continue; }
+                if (KindWords.TryGetValue(w, out Kind k)) { where.Add("kind=?"); args.Add((int)k); onlyKind = k; continue; }
                 if (w.Equals("is:pinned", StringComparison.OrdinalIgnoreCase)) { pinnedOnly = true; continue; }
                 where.Add("(text LIKE ? ESCAPE '\\' OR app LIKE ? ESCAPE '\\' OR original LIKE ? ESCAPE '\\')");
                 string p = "%" + EscapeLike(w) + "%";
@@ -309,6 +416,19 @@ namespace Pulp
                     st.Bind(args.ToArray());
                     while (st.Step()) list.Add(ReadItem(st));
                 }
+            // A filter must never show a row that doesn't belong to it. If the index behind it disagrees with the
+            // table, rebuild the indexes once and ask again; whatever still doesn't fit is left out.
+            bool wrong = list.Any(i => (onlyKind.HasValue && i.Kind != onlyKind.Value) || (pinnedOnly && !i.Pinned));
+            if (wrong)
+            {
+                if (mayRepair)
+                {
+                    Log.Crash(new InvalidDataException("A filter returned rows that don't match it (\"" + query + "\"); rebuilding the indexes."));
+                    Reindex();
+                    return List(query, offset, limit, false);
+                }
+                list = list.Where(i => (!onlyKind.HasValue || i.Kind == onlyKind.Value) && (!pinnedOnly || i.Pinned)).ToList();
+            }
             return list;
         }
 

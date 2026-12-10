@@ -1,7 +1,13 @@
-Pulp 1.7.1
+Pulp 1.7.2
 Clipboard history and link cleaner for Windows.
 
 Run Pulp.exe. Ctrl+Alt+V opens it.
+
+New in 1.7.2:
+- Fixed: a filter could leave the old list on screen under the new filter (for example text under Images). The list now always matches the filter, and a failed load says so
+- Pulp checks its history file when it opens after a crash, a move, a restore or an update, rebuilds anything out of step, and keeps every clip it can still read if the file is damaged
+- Moving the folder or restoring a backup now checks that every clip arrived before anything is removed, and undoes the move if not
+- If a copied image can't be saved, Pulp now tells you instead of silently skipping it
 
 New in 1.7.1:
 - Change folder now loads an existing history by itself when yours is empty. It only asks when both have one

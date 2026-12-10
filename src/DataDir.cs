@@ -249,6 +249,8 @@ namespace Pulp
             if (File.Exists(DbPath(toRoot))) throw new InvalidOperationException("That folder already has a Pulp history.");
             EnsureLayout(toRoot);
             Store.Checkpoint(DbPath(fromRoot));
+            // what the copy must still hold when it arrives
+            long expected = File.Exists(DbPath(fromRoot)) ? Store.CountItems(DbPath(fromRoot)) : -1;
 
             var files = new List<Tuple<string, string>>();
             foreach (var f in Pictures(ImagesDir(fromRoot))) files.Add(Tuple.Create(f, Path.Combine(ImagesDir(toRoot), Path.GetFileName(f))));
@@ -282,7 +284,14 @@ namespace Pulp
                     if (new FileInfo(from).Length != new FileInfo(to).Length)
                         throw new IOException("Copied file size mismatch for " + Path.GetFileName(from));
                 }
-                if (File.Exists(partial)) File.Move(partial, newDb);
+                if (File.Exists(partial))
+                {
+                    File.Move(partial, newDb);
+                    created.Add(newDb);
+                    // a copy that has the right size but isn't the same history is caught here, before anything is removed
+                    if (expected >= 0 && Store.CountItems(newDb) != expected)
+                        throw new IOException("The copied history doesn't match the original (" + Store.CountItems(newDb) + " of " + expected + " clips).");
+                }
             }
             catch
             {
@@ -411,6 +420,7 @@ namespace Pulp
                 foreach (var ext in exts)
                     if (File.Exists(bak + ext)) File.Copy(bak + ext, staged + ext);
                 if (!Store.Checkpoint(staged)) throw new IOException("That backup can't be opened.");
+                if (Store.CountItems(staged) != Store.CountItems(bak)) throw new IOException("The backup didn't copy completely.");
 
                 if (File.Exists(db))
                 {

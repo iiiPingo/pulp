@@ -45,6 +45,11 @@ namespace Pulp
         readonly Timer touchIdle = new Timer { Interval = 150 };
         bool more, loadingMore;
         long count;
+        // the list on screen always belongs to the filter and search shown: while another one loads the list is empty,
+        // and a failed load says so instead of leaving the old rows under the new filter
+        string rowsQuery = "";
+        bool loading, repairTried;
+        string loadError;
         string hover, query = "";
         Point downPt;
         Item downItem;
@@ -459,15 +464,19 @@ namespace Pulp
             if (f == filter) return;
             filter = f;
             preview?.Dismiss();
-            if (chips != null && filter < chips.Chips.Length)
+            Reload(false);   // first, so nothing in the pill's animation can ever stop the list from following the filter
+            try
             {
-                var cr = chips.Chips[filter];
-                Motion.SpringTo(this, "fpx", cr.X, 24f, v => { filterPillX = v; if (Visible) Invalidate(new Rectangle(0, 0, W, ListTop)); });
-                Motion.SpringTo(this, "fpy", cr.Y, 24f, v => { filterPillY = v; if (Visible) Invalidate(new Rectangle(0, 0, W, ListTop)); });
-                Motion.SpringTo(this, "fpw", cr.Width, 24f, v => { filterPillW = v; if (Visible) Invalidate(new Rectangle(0, 0, W, ListTop)); });
-                Motion.SpringTo(this, "fph", cr.Height, 24f, v => { filterPillH = v; if (Visible) Invalidate(new Rectangle(0, 0, W, ListTop)); });
+                if (chips != null && filter < chips.Chips.Length)
+                {
+                    var cr = chips.Chips[filter];
+                    Motion.SpringTo(this, "fpx", cr.X, 24f, v => { filterPillX = v; if (Visible) Invalidate(new Rectangle(0, 0, W, ListTop)); });
+                    Motion.SpringTo(this, "fpy", cr.Y, 24f, v => { filterPillY = v; if (Visible) Invalidate(new Rectangle(0, 0, W, ListTop)); });
+                    Motion.SpringTo(this, "fpw", cr.Width, 24f, v => { filterPillW = v; if (Visible) Invalidate(new Rectangle(0, 0, W, ListTop)); });
+                    Motion.SpringTo(this, "fph", cr.Height, 24f, v => { filterPillH = v; if (Visible) Invalidate(new Rectangle(0, 0, W, ListTop)); });
+                }
             }
-            Reload(false);
+            catch (Exception ex) { Log.Crash(ex); }
             Invalidate();
         }
 
@@ -522,21 +531,54 @@ namespace Pulp
             int want = Math.Max(Page, Math.Min(rows.Count, 400));
             if (sync)
             {
-                try { Apply(app.Store.List(q, 0, want), want, app.Store.Count(), keepId); }
-                catch (Exception ex) { Log.Crash(ex); }
+                try { Apply(app.Store.List(q, 0, want), want, app.Store.Count(), keepId, q); }
+                catch (Exception ex) { Log.Crash(ex); Failed(ex); }
                 return;
+            }
+            if (q != rowsQuery)
+            {
+                want = Page;
+                // a different filter or search: don't leave the old rows standing under it while this one loads
+                rows = new List<Item>();
+                tops.Clear();
+                totalH = 0; more = false; sel = 0;
+                loading = true;
+                scrollY = 0; SnapScroll();
+                Invalidate();
             }
             Task.Run(() => Tuple.Create(app.Store.List(q, 0, want), app.Store.Count())).ContinueWith(t =>
             {
-                if (t.IsFaulted) { Log.Crash(t.Exception); return; }
                 if (g != gen || IsDisposed) return;
-                Apply(t.Result.Item1, want, t.Result.Item2, keepId);
+                if (t.IsFaulted) { Log.Crash(t.Exception); Failed(t.Exception.GetBaseException()); return; }
+                Apply(t.Result.Item1, want, t.Result.Item2, keepId, q);
             }, TaskScheduler.FromCurrentSynchronizationContext());
         }
 
-        void Apply(List<Item> list, int want, long total, long keepId)
+        // The history couldn't be read. Say so, try once to repair it (rebuilding the indexes), then load again.
+        void Failed(Exception ex)
+        {
+            rows = new List<Item>();
+            tops.Clear();
+            totalH = 0; more = false; loading = false;
+            loadError = ex.Message;
+            Invalidate();
+            if (repairTried || IsDisposed) return;
+            repairTried = true;
+            var store = app.Store;
+            Task.Run(() => store.Reindex()).ContinueWith(t =>
+            {
+                if (t.IsFaulted) { Log.Crash(t.Exception); return; }
+                if (!IsDisposed && Visible) Reload(false);
+            }, TaskScheduler.FromCurrentSynchronizationContext());
+        }
+
+        void Apply(List<Item> list, int want, long total, long keepId, string q)
         {
             rows = list;
+            rowsQuery = q;
+            loading = false;
+            loadError = null;
+            repairTried = false;
             more = list.Count >= want;
             count = total;
             loadingMore = false;
@@ -689,7 +731,14 @@ namespace Pulp
 
             // list
             var lr = ListRect;
-            if (rows.Count == 0)
+            if (loadError != null)
+            {
+                int ey = lr.Y + Math.Min(S(150), lr.Height / 3);
+                TextRenderer.DrawText(g, "Couldn't read your history", fEmpty, new Rectangle(0, ey, W, S(28)), Theme.Text, C);
+                TextRenderer.DrawText(g, "Pulp is repairing it. Close and reopen this window.", fFooter, new Rectangle(0, ey + S(30), W, S(24)), Theme.Sub, C);
+            }
+            else if (loading && rows.Count == 0) { }
+            else if (rows.Count == 0)
             {
                 string head = query.Length > 0 ? "No matches" : filter != 0 ? "No " + FilterNames[filter].ToLowerInvariant() + " yet" : app.S.Paused ? "Recording is paused" : "Nothing copied yet";
                 string sub = query.Length > 0 ? "Try fewer words" + (filter != 0 ? ", or switch back to All" : "") : filter == 5 ? "Pin anything with Ctrl+P" : "Copy some text, a link, files or a screenshot";
@@ -825,7 +874,7 @@ namespace Pulp
 
             // footer
             var fr = new Rectangle(Pad + S(5), Ht - FooterH + S(2), W - Pad * 2 - S(10), FooterH - S(4));
-            string left = app.S.Paused ? "Paused · not recording" : Filtering ? rows.Count + (more ? "+" : "") + " found" : count.ToString("N0") + (count == 1 ? " item" : " items");
+            string left = app.S.Paused ? "Paused · not recording" : loading ? "Searching..." : Filtering ? rows.Count + (more ? "+" : "") + " found" : count.ToString("N0") + (count == 1 ? " item" : " items");
             bool zoomNote = DateTime.UtcNow.Ticks < zoomNoteUntil;
             if (zoomNote) left = "Zoom " + app.S.Zoom + "%" + (app.S.Zoom == Zoom.Normal ? "" : "  ·  Ctrl+0 to reset");
             TextRenderer.DrawText(g, left, fFooter, fr, zoomNote || app.S.Paused ? Theme.AccentText : Theme.Sub, L);

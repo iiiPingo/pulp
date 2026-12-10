@@ -254,16 +254,17 @@ namespace Pulp
                 Panel.TargetChanged();
             });
             if (!startHidden) Panel.ShowWindow();
+            if (startupNote != null) { Balloon("Pulp", startupNote, ToolTipIcon.None, OpenDataFolder); startupNote = null; }
         }
 
-        Store OpenStore(bool setAsideDamaged = true)
+        Store OpenStore(bool setAsideDamaged = true, bool verify = false)
         {
             string dir = DataDir.Active;
-            try { return new Store(dir); }
+            try { return Opened(new Store(dir, verify)); }
             catch (DllNotFoundException) { throw new Exception("Windows' built-in SQLite (winsqlite3.dll) is missing. Pulp needs Windows 10 or 11."); }
             catch (Exception ex) when (setAsideDamaged && Store.IsDamaged(ex))
             {
-                // a damaged database shouldn't stop the app: set it aside and start a fresh one.
+                // a damaged database shouldn't stop the app: set it aside, start a fresh one and copy back every clip that can still be read.
                 // Any other problem (file in use, no access) stops here instead of showing an empty history.
                 Log.Crash(ex);
                 string db = DataDir.DbPath(dir);
@@ -271,9 +272,23 @@ namespace Pulp
                 string broken = Path.Combine(DataDir.HistoryDir(dir), "history.broken-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".db");
                 foreach (var ext in new[] { "", "-wal", "-shm" })
                     if (File.Exists(db + ext)) File.Move(db + ext, broken + ext);
-                return new Store(dir);
+                var fresh = new Store(dir);
+                long kept = fresh.Salvage(broken);
+                startupNote = kept > 0
+                    ? "Pulp repaired a damaged history and kept " + kept.ToString("N0") + " items."
+                    : "Pulp's history file was damaged and has been set aside. A new one was started.";
+                return Opened(fresh);
             }
         }
+
+        // a history that was repaired while opening says so once
+        Store Opened(Store st)
+        {
+            if (st.Repaired) startupNote = "Pulp repaired its history file. Nothing was lost.";
+            return st;
+        }
+
+        string startupNote;
 
         void Housekeeping()
         {
@@ -384,7 +399,14 @@ namespace Pulp
             else if (s.Png != null || s.Dib != null)
             {
                 if (!S.SaveImages) return;
-                IngestImage(s);
+                try { IngestImage(s); }
+                catch (Exception ex)
+                {
+                    // never silent: the log has the reason, and a notice says an image was lost
+                    Log.Crash(ex);
+                    Ui(() => ImageNotSaved("Pulp couldn't keep a copied image: " + ex.Message));
+                    return;
+                }
             }
             else return;
             if (++adds % 25 == 0) Store.Maintain(S.MaxItems, S.KeepFormatting);
@@ -397,7 +419,13 @@ namespace Pulp
             try { if (s.Png != null) px = ImageTools.FromBytes(s.Png); } catch (Exception ex) { Log.Crash(ex); }
             try { if (px == null && s.Dib != null) px = ImageTools.FromDib(s.Dib); } catch (Exception ex) { Log.Crash(ex); }
             s.Png = s.Dib = null;
-            if (px == null) return;
+            if (px == null)
+            {
+                Log.Crash(new InvalidDataException("A copied image couldn't be read (unsupported, or over " + ImageTools.MaxMegapixels + " megapixels)."));
+                Ui(() => ImageNotSaved("Pulp couldn't read the copied image."));
+                return;
+            }
+            DataDir.EnsureLayout(Store.Dir);   // the picture folders must exist right now, whatever happened to them since startup
             int w = px.W, h = px.H;
             string hash = ImageTools.Hash(px);
             long existing = Store.FindHash("i:" + hash);
@@ -425,6 +453,16 @@ namespace Pulp
                 GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
                 GC.Collect();
             }
+        }
+
+        DateTime lastImageNotice = DateTime.MinValue;
+
+        // at most one notice every ten minutes
+        void ImageNotSaved(string text)
+        {
+            if ((DateTime.Now - lastImageNotice).TotalMinutes < 10) return;
+            lastImageNotice = DateTime.Now;
+            Balloon("Pulp", text, ToolTipIcon.Warning, OpenDataFolder);
         }
 
         // ------------------------------------------------------------ using an item
@@ -686,6 +724,7 @@ namespace Pulp
             captureTimer.Stop();
             worker.Flush();
             Panel.PrepareStoreSwap();
+            long before = Store.Count();   // a move must arrive with every one of these
             Store.FlushAndClose();
 
             string failed = null;
@@ -696,7 +735,9 @@ namespace Pulp
                 DataDir.Switch(current, picked, choice);
                 moved = found == null || choice == DataDir.Choice.Replace;
                 DataDir.Active = root;
-                opened = OpenStore(setAsideDamaged: false);
+                opened = OpenStore(setAsideDamaged: false, verify: true);
+                if (moved && opened.Count() != before)
+                    throw new IOException("The moved history has " + opened.Count().ToString("N0") + " items instead of " + before.ToString("N0") + ".");
                 DataDir.SavePointer(root);
                 Store = opened;
             }
@@ -710,8 +751,9 @@ namespace Pulp
                     try { DataDir.Move(root, current); }
                     catch (Exception ex2) { Log.Crash(ex2); current = root; }
                 DataDir.Active = current;
-                try { Store = OpenStore(); DataDir.SavePointer(current); } catch (Exception ex2) { Log.Crash(ex2); }
+                try { Store = OpenStore(verify: true); DataDir.SavePointer(current); } catch (Exception ex2) { Log.Crash(ex2); }
             }
+            startupNote = null;
             S.Paused = wasPaused;
             S.Save();
             Cleaner = LinkCleaner.LoadDefault();
@@ -753,8 +795,9 @@ namespace Pulp
             string failed = null;
             try { DataDir.Restore(DataDir.Active, backups[pick].Path); }
             catch (Exception ex) { Log.Crash(ex); failed = ex.Message; }
-            try { Store = OpenStore(); }
+            try { Store = OpenStore(verify: true); }
             catch (Exception ex) { Log.Crash(ex); failed = failed ?? ex.Message; }
+            startupNote = null;
             S.Paused = wasPaused;
             Panel.SetStore(Store);
             settingsForm?.RefreshDataDir();
