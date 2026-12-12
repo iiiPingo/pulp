@@ -608,8 +608,15 @@ namespace Pulp
         int NavExpanded => S(168);
         int NavCollapsed => S(52);
         int NavW => (int)Math.Round(navWAnim > 0 ? navWAnim : (sidebarCollapsed ? NavCollapsed : NavExpanded));
-        int W => S(720);
-        int H => Math.Min(S(620), Math.Max(S(360), workH - (int)Math.Round(56 * dpi)));
+        // 720 x 620 at 100%, never taller than the screen's work area (less room for the title bar)
+        internal const int BaseW = 720, BaseH = 620, BaseMinH = 360;
+        internal static Size ClientFor(float scale, float monitorDpi, int workAreaH)
+        {
+            int r(float v) => (int)Math.Round(v * scale);
+            return new Size(r(BaseW), Math.Min(r(BaseH), Math.Max(r(BaseMinH), workAreaH - (int)Math.Round(56 * monitorDpi))));
+        }
+        int W => ClientFor(s, dpi, workH).Width;
+        int H => ClientFor(s, dpi, workH).Height;
         float ZoomedScale(float d) => d * Zoom.Clamp(app.S.Zoom) / 100f;
         Rectangle Content => new Rectangle(NavW + S(20), S(16), W - NavW - S(40), H - S(82));
         Rectangle ToggleRect => new Rectangle(sidebarCollapsed ? (NavW - S(32)) / 2 : NavW - S(38), S(19), S(32), S(32));

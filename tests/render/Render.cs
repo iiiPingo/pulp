@@ -483,7 +483,12 @@ static class PulpRender
             box = (DarkBox)typeof(SettingsForm).GetField("tryLink", F).GetValue(sf);
             tog = (Toggle)typeof(SettingsForm).GetField("tClean", F).GetValue(sf);
             Check(box.Box.Text == "https://example.com/?utm_source=x" && tog.On != app.S.CleanLinks, "settings rebuilt at 200% keeps unsaved edits");
-            Check(sf.ClientSize == new Size(1400, 1180), "settings window 700x590 at 200% (" + sf.ClientSize + ")");
+            // 720 x 620 at 100% (the old 700 x 590 here predates the wider window); at 200% it is twice that,
+            // unless the screen is too short, where it stops 112 px (56 at 100%) short of the work area
+            int workH = Screen.FromControl(sf).WorkingArea.Height;
+            var want = new Size(1440, Math.Min(1240, Math.Max(720, workH - 112)));
+            Check(SettingsForm.BaseW == 720 && SettingsForm.BaseH == 620 && sf.ClientSize == want,
+                "settings window 720x620 at 200%, or as tall as the screen allows (want " + want + ", got " + sf.ClientSize + ")");
             Save(Snap(sf), dir, "dpi-200-settings");
         }
     }
