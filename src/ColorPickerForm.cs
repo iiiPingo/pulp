@@ -2,22 +2,27 @@ using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 namespace Pulp
 {
-    // Small custom-drawn themed colour picker (ported from Blend): 2D saturation/value square,
-    // hue slider, hex input box with animated focus ring, live preview, Cancel/Apply. Zero native white dialogs.
+    // The family's colour picker (the same one as Fizz): a saturation and brightness square, a hue bar, an old | new
+    // preview (click the old half to go back), a hex box, the preset swatches, and Cancel / Apply, all on the gradient page.
     sealed class ColorPickerForm : Form
     {
-        public const int FormWidth = 284, FormHeight = 316;
+        // client size at 100%; every part is placed on a 16 px margin so the window is even on both sides
+        public const int FormWidth = 360, FormHeight = 360;
+        const int Pad = 16, SvW = 282, SvH = 200, HueW = 30, Gap = 16, PrevW = 80, HexW = 120, RowH = 32, SwH = 26, BtnW = 96;
 
         float s;
         readonly Color original;
-        readonly PickerSurface surface;
         readonly DarkBox hexBox;
         readonly FlatBtn btnCancel, btnApply;
         bool syncHex;
+        int drag;                 // 0 none, 1 square, 2 hue bar
+        Bitmap svBmp, hueBmp;
+        double svHue = -1;
 
         double hue, sat, val;
         public Color SelectedColor => HsvToRgb(hue, sat, val);
@@ -37,19 +42,10 @@ namespace Pulp
             AutoScaleMode = AutoScaleMode.None;
             BackColor = Theme.Bg;
             ForeColor = Theme.Text;
-            Font = Theme.Lexend(Weight.Medium, 10f, s);
-            ClientSize = new Size(S(FormWidth), S(FormHeight));
             KeyPreview = true;
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
 
-            surface = new PickerSurface(this, s) { Location = Point.Empty, Size = new Size(S(FormWidth), S(218)) };
-            Controls.Add(surface);
-
-            hexBox = new DarkBox(s)
-            {
-                Location = new Point(S(16), S(222)),
-                Size = new Size(S(120), S(32)),
-            };
-            hexBox.Box.Font = Theme.Lexend(Weight.Bold, 9.75f, s);
+            hexBox = new DarkBox(s) { BackColor = Theme.Bg };
             hexBox.Box.MaxLength = 7;
             hexBox.Box.Text = Theme.Hex(original);
             hexBox.Box.LostFocus += (o, e) => UpdateHexText();
@@ -59,35 +55,56 @@ namespace Pulp
                 if (Theme.TryHex(hexBox.Box.Text, out var c))
                 {
                     RgbToHsv(c, out hue, out sat, out val);
-                    surface.InvalidateSv();
-                    surface.Invalidate();
+                    Invalidate();
                 }
             };
             Controls.Add(hexBox);
 
-            btnCancel = new FlatBtn("Cancel", s, false)
-            {
-                Location = new Point(S(16), S(268)),
-                Size = new Size(S(120), S(32)),
-            };
+            btnCancel = new FlatBtn("Cancel", s) { BackColor = Theme.Bg };
             btnCancel.Click += (o, e) => { DialogResult = DialogResult.Cancel; Close(); };
             Controls.Add(btnCancel);
-
-            btnApply = new FlatBtn("Apply", s, true)
-            {
-                Location = new Point(S(148), S(268)),
-                Size = new Size(S(120), S(32)),
-            };
+            btnApply = new FlatBtn("Apply", s, true) { BackColor = Theme.Bg };
             btnApply.Click += (o, e) => { DialogResult = DialogResult.OK; Close(); };
             Controls.Add(btnApply);
+            Place();
         }
 
         int S(float v) => (int)Math.Round(v * s);
+
+        // ---------- layout (all at 100%, scaled) ----------
+        internal Rectangle SvRect => new Rectangle(S(Pad), S(Pad), S(SvW), S(SvH));
+        internal Rectangle HueRect => new Rectangle(S(Pad + SvW + Gap), S(Pad), S(HueW), S(SvH));
+        internal Rectangle PrevRect => new Rectangle(S(Pad), S(Pad + SvH + 14), S(PrevW), S(RowH));
+        internal Rectangle HexRect => new Rectangle(PrevRect.Right + S(12), PrevRect.Y, S(HexW), S(RowH));
+        internal Rectangle SwRect => new Rectangle(S(Pad), PrevRect.Bottom + S(14), S(FormWidth - 2 * Pad), S(SwH));
+        internal Rectangle ApplyRect => new Rectangle(S(FormWidth - Pad - BtnW), S(FormHeight - Pad - RowH), S(BtnW), S(RowH));
+        internal Rectangle CancelRect => new Rectangle(ApplyRect.X - S(8) - S(BtnW), ApplyRect.Y, S(BtnW), S(RowH));
+
+        void Place()
+        {
+            Font = Theme.Lexend(Weight.Medium, 10f, s);
+            ClientSize = new Size(S(FormWidth), S(FormHeight));
+            hexBox.Bounds = HexRect;
+            hexBox.Box.Font = Theme.Lexend(Weight.Medium, 10f, s);
+            btnCancel.Bounds = CancelRect;
+            btnCancel.Font = Theme.Lexend(Weight.Medium, 10f, s);
+            btnApply.Bounds = ApplyRect;
+            btnApply.Font = Theme.Lexend(Weight.Bold, 10f, s);
+            svBmp?.Dispose(); svBmp = null; svHue = -1;
+            hueBmp?.Dispose(); hueBmp = null;
+        }
 
         protected override void OnHandleCreated(EventArgs e)
         {
             base.OnHandleCreated(e);
             Theme.ApplyTitleBar(Handle);
+        }
+
+        // Apply has the keyboard to start with (Enter applies), so the hex box doesn't open with its text selected
+        protected override void OnShown(EventArgs e)
+        {
+            base.OnShown(e);
+            ActiveControl = btnApply;
         }
 
         protected override void WndProc(ref Message m)
@@ -99,15 +116,7 @@ namespace Pulp
                 if (newScale > 0.25f && Math.Abs(s - newScale) > 0.001f)
                 {
                     s = newScale;
-                    Font = Theme.Lexend(Weight.Medium, 10f, s);
-                    surface.SetScale(s);
-                    surface.Bounds = new Rectangle(0, 0, S(FormWidth), S(218));
-                    hexBox.Bounds = new Rectangle(S(16), S(222), S(120), S(32));
-                    hexBox.Box.Font = Theme.Lexend(Weight.Bold, 9.75f, s);
-                    btnCancel.Bounds = new Rectangle(S(16), S(268), S(120), S(32));
-                    btnCancel.Font = Theme.Lexend(Weight.Medium, 10f, s);
-                    btnApply.Bounds = new Rectangle(S(148), S(268), S(120), S(32));
-                    btnApply.Font = Theme.Lexend(Weight.Bold, 10f, s);
+                    Place();
                     var target = SizeFromClientSize(new Size(S(FormWidth), S(FormHeight)));
                     SetBounds(suggested.X, suggested.Y, target.Width, target.Height);
                     Invalidate(true);
@@ -128,8 +137,173 @@ namespace Pulp
         void UpdateHexText()
         {
             syncHex = true;
-            try { hexBox.Box.Text = Theme.Hex(SelectedColor); }
+            try { hexBox.Box.Text = Theme.Hex(SelectedColor); hexBox.Box.SelectionStart = hexBox.Box.Text.Length; }
             finally { syncHex = false; }
+        }
+
+        void Changed() { UpdateHexText(); Invalidate(); }
+
+        // ---------- mouse ----------
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            if (e.Button != MouseButtons.Left) return;
+            var sv = SvRect; var hr = HueRect;
+            if (Rectangle.Inflate(sv, S(4), S(4)).Contains(e.Location)) { drag = 1; Capture = true; PickSv(e.Location); return; }
+            if (Rectangle.Inflate(hr, S(4), S(4)).Contains(e.Location)) { drag = 2; Capture = true; PickHue(e.Y); return; }
+            var pr = PrevRect;
+            if (pr.Contains(e.Location) && e.X < pr.X + pr.Width / 2) { RgbToHsv(original, out hue, out sat, out val); Changed(); return; }
+            int i = SwatchAt(e.Location);
+            if (i >= 0) { RgbToHsv(Theme.Presets[i], out hue, out sat, out val); Changed(); }
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            if (drag == 1) PickSv(e.Location);
+            else if (drag == 2) PickHue(e.Y);
+            else
+            {
+                var pr = PrevRect;
+                bool hand = SvRect.Contains(e.Location) || HueRect.Contains(e.Location) || SwatchAt(e.Location) >= 0
+                    || (pr.Contains(e.Location) && e.X < pr.X + pr.Width / 2);
+                Cursor = hand ? Cursors.Hand : Cursors.Default;
+            }
+        }
+
+        protected override void OnMouseUp(MouseEventArgs e) { base.OnMouseUp(e); drag = 0; Capture = false; }
+
+        void PickSv(Point p)
+        {
+            var r = SvRect;
+            sat = Clamp01((p.X - r.X) / (double)Math.Max(1, r.Width - 1));
+            val = 1 - Clamp01((p.Y - r.Y) / (double)Math.Max(1, r.Height - 1));
+            Changed();
+        }
+
+        void PickHue(int y)
+        {
+            var r = HueRect;
+            hue = Clamp01((y - r.Y) / (double)Math.Max(1, r.Height - 1)) * 359.999;
+            Changed();
+        }
+
+        // the preset swatch under p, or -1
+        internal int SwatchAt(Point p)
+        {
+            int n = Theme.Presets.Length;
+            var r = SwRect;
+            if (n == 0 || !r.Contains(p)) return -1;
+            float cell = r.Width / (float)n;
+            int i = (int)((p.X - r.X) / cell);
+            return i >= 0 && i < n ? i : -1;
+        }
+
+        static double Clamp01(double v) => v < 0 ? 0 : v > 1 ? 1 : v;
+
+        // ---------- paint ----------
+        protected override void OnPaintBackground(PaintEventArgs e) => Theme.Canvas(e.Graphics, ClientSize, ClientRectangle);
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            Theme.Crisp(g);
+            EnsureBitmaps();
+            var edge = Color.FromArgb(Theme.IsLight ? 40 : 60, Theme.IsLight ? Color.Black : Color.White);
+
+            // saturation / brightness square with a white ring reticle
+            var sv = SvRect;
+            Clipped(g, sv, S(8), () => g.DrawImageUnscaled(svBmp, sv.Location));
+            Theme.Stroke(g, sv, edge, S(8));
+            float cx = sv.X + (float)sat * (sv.Width - 1), cy = sv.Y + (1 - (float)val) * (sv.Height - 1), rr = S(7);
+            using (var p1 = new Pen(Color.FromArgb(160, 0, 0, 0), S(3))) g.DrawEllipse(p1, cx - rr, cy - rr, rr * 2, rr * 2);
+            using (var p2 = new Pen(Color.White, Math.Max(1.5f, s * 1.6f))) g.DrawEllipse(p2, cx - rr, cy - rr, rr * 2, rr * 2);
+
+            // hue bar with a white pill thumb
+            var hr = HueRect;
+            Clipped(g, hr, S(6), () => g.DrawImageUnscaled(hueBmp, hr.Location));
+            Theme.Stroke(g, hr, edge, S(6));
+            float hy = hr.Y + (float)(hue / 360.0) * (hr.Height - 1);
+            var knob = new RectangleF(hr.X - S(3), hy - S(3), hr.Width + S(6), S(6));
+            using (var path = Theme.Round(knob, S(3)))
+            {
+                using (var b = new SolidBrush(Color.White)) g.FillPath(b, path);
+                using (var p = new Pen(Color.FromArgb(140, 0, 0, 0), 1f)) g.DrawPath(p, path);
+            }
+
+            // old | new preview
+            var pr = PrevRect;
+            Clipped(g, pr, S(8), () =>
+            {
+                using (var b = new SolidBrush(original)) g.FillRectangle(b, pr.X, pr.Y, pr.Width / 2f, pr.Height);
+                using (var b = new SolidBrush(SelectedColor)) g.FillRectangle(b, pr.X + pr.Width / 2f, pr.Y, pr.Width - pr.Width / 2f, pr.Height);
+            });
+            Theme.Stroke(g, pr, edge, S(8));
+
+            // preset swatches, the current one ringed
+            int n = Theme.Presets.Length;
+            var sw = SwRect;
+            float cell = sw.Width / (float)n, d = Math.Min(cell - S(6), sw.Height - S(4));
+            Color now = SelectedColor;
+            for (int i = 0; i < n; i++)
+            {
+                var c = Theme.Presets[i];
+                float x = sw.X + i * cell + (cell - d) / 2f, y = sw.Y + (sw.Height - d) / 2f;
+                using (var b = new SolidBrush(c)) g.FillEllipse(b, x, y, d, d);
+                if (c.ToArgb() == now.ToArgb())
+                    using (var p = new Pen(Theme.Text, Math.Max(1.5f, s * 1.6f))) g.DrawEllipse(p, x - S(2), y - S(2), d + S(4), d + S(4));
+            }
+        }
+
+        static void Clipped(Graphics g, Rectangle r, float rad, Action draw)
+        {
+            using (var clip = Theme.Round(r, rad))
+            {
+                var st = g.Save();
+                g.SetClip(clip);
+                draw();
+                g.Restore(st);
+            }
+        }
+
+        void EnsureBitmaps()
+        {
+            var sr = SvRect;
+            if (svBmp == null || svBmp.Width != sr.Width || svBmp.Height != sr.Height || Math.Abs(svHue - hue) > 0.2)
+            {
+                svBmp?.Dispose();
+                int w = Math.Max(1, sr.Width), h = Math.Max(1, sr.Height);
+                svBmp = new Bitmap(w, h, PixelFormat.Format32bppArgb);
+                var data = svBmp.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
+                try
+                {
+                    var row = new int[w];
+                    for (int y = 0; y < h; y++)
+                    {
+                        double v = 1.0 - y / (double)Math.Max(1, h - 1);
+                        for (int x = 0; x < w; x++) row[x] = HsvToRgb(hue, x / (double)Math.Max(1, w - 1), v).ToArgb();
+                        Marshal.Copy(row, 0, data.Scan0 + y * data.Stride, w);
+                    }
+                }
+                finally { svBmp.UnlockBits(data); }
+                svHue = hue;
+            }
+            var hr = HueRect;
+            if (hueBmp == null || hueBmp.Width != hr.Width || hueBmp.Height != hr.Height)
+            {
+                hueBmp?.Dispose();
+                int w = Math.Max(1, hr.Width), h = Math.Max(1, hr.Height);
+                hueBmp = new Bitmap(w, h, PixelFormat.Format32bppArgb);
+                using (var gg = Graphics.FromImage(hueBmp))
+                    for (int y = 0; y < h; y++)
+                        using (var p = new Pen(HsvToRgb(360.0 * y / Math.Max(1, h - 1), 1, 1))) gg.DrawLine(p, 0, y, w, y);
+            }
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) { svBmp?.Dispose(); svBmp = null; hueBmp?.Dispose(); hueBmp = null; }
+            base.Dispose(disposing);
         }
 
         // Pure HSV <-> RGB conversions (unit-tested)
@@ -166,177 +340,6 @@ namespace Pulp
             else if (max == g) h = 60.0 * ((b - r) / d + 2);
             else h = 60.0 * ((r - g) / d + 4);
             if (h < 0) h += 360.0;
-        }
-
-        sealed class PickerSurface : Control
-        {
-            readonly ColorPickerForm f;
-            float s;
-            Font fSample;
-            Bitmap svBmp, hueBmp;
-            double svHue = -1;
-            int dragMode; // 0=none, 1=sv, 2=hue
-
-            public PickerSurface(ColorPickerForm form, float scale)
-            {
-                f = form;
-                s = scale;
-                fSample = Theme.Lexend(Weight.Bold, 9.5f, s);
-                SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
-                BackColor = Theme.Bg;
-            }
-
-            public void SetScale(float newScale)
-            {
-                if (newScale <= 0.25f || Math.Abs(s - newScale) < 0.001f) return;
-                s = newScale;
-                fSample = Theme.Lexend(Weight.Bold, 9.5f, s);
-                svBmp?.Dispose(); svBmp = null; svHue = -1;
-                hueBmp?.Dispose(); hueBmp = null;
-                Invalidate();
-            }
-
-            int S(float v) => (int)Math.Round(v * s);
-            Rectangle SvRect => new Rectangle(S(16), S(16), S(214), S(168));
-            Rectangle HueRect => new Rectangle(S(242), S(16), S(26), S(168));
-            Rectangle PreviewRect => new Rectangle(S(148), S(196), S(120), S(20));
-
-            public void InvalidateSv() { svHue = -1; }
-
-            void EnsureBitmaps()
-            {
-                var sr = SvRect;
-                if (svBmp == null || svBmp.Width != sr.Width || svBmp.Height != sr.Height || Math.Abs(svHue - f.hue) > 0.2)
-                {
-                    svBmp?.Dispose();
-                    svBmp = new Bitmap(Math.Max(1, sr.Width), Math.Max(1, sr.Height), PixelFormat.Format32bppArgb);
-                    svHue = f.hue;
-                    for (int y = 0; y < svBmp.Height; y++)
-                    {
-                        double v = 1.0 - y / (double)Math.Max(1, svBmp.Height - 1);
-                        for (int x = 0; x < svBmp.Width; x++)
-                        {
-                            double sat = x / (double)Math.Max(1, svBmp.Width - 1);
-                            svBmp.SetPixel(x, y, HsvToRgb(f.hue, sat, v));
-                        }
-                    }
-                }
-                var hr = HueRect;
-                if (hueBmp == null || hueBmp.Width != hr.Width || hueBmp.Height != hr.Height)
-                {
-                    hueBmp?.Dispose();
-                    hueBmp = new Bitmap(Math.Max(1, hr.Width), Math.Max(1, hr.Height), PixelFormat.Format32bppArgb);
-                    for (int y = 0; y < hueBmp.Height; y++)
-                    {
-                        double h = 360.0 * y / Math.Max(1, hueBmp.Height - 1);
-                        Color c = HsvToRgb(h, 1, 1);
-                        for (int x = 0; x < hueBmp.Width; x++) hueBmp.SetPixel(x, y, c);
-                    }
-                }
-            }
-
-            protected override void OnPaint(PaintEventArgs e)
-            {
-                EnsureBitmaps();
-                var g = e.Graphics;
-                Theme.Crisp(g);
-                g.Clear(Theme.Bg);
-
-                var sr = SvRect;
-                using (var clip = Theme.Round(sr, S(6)))
-                {
-                    var prev = g.Clip;
-                    g.SetClip(clip);
-                    g.DrawImageUnscaled(svBmp, sr.Location);
-                    g.Clip = prev;
-                }
-                Theme.Stroke(g, sr, Theme.Border, S(6), Math.Max(1, s));
-
-                // SV reticle
-                float rx = sr.X + (float)(f.sat * sr.Width);
-                float ry = sr.Y + (float)((1.0 - f.val) * sr.Height);
-                using (var pOuter = new Pen(Color.Black, Math.Max(2f, 2f * s)))
-                using (var pInner = new Pen(Color.White, Math.Max(1.5f, 1.5f * s)))
-                {
-                    float rad = S(6);
-                    g.DrawEllipse(pOuter, rx - rad, ry - rad, rad * 2, rad * 2);
-                    g.DrawEllipse(pInner, rx - rad + 1, ry - rad + 1, rad * 2 - 2, rad * 2 - 2);
-                }
-
-                // Hue bar
-                var hr = HueRect;
-                using (var clip = Theme.Round(hr, S(6)))
-                {
-                    var prev = g.Clip;
-                    g.SetClip(clip);
-                    g.DrawImageUnscaled(hueBmp, hr.Location);
-                    g.Clip = prev;
-                }
-                Theme.Stroke(g, hr, Theme.Border, S(6), Math.Max(1, s));
-
-                float hy = hr.Y + (float)(f.hue / 360.0 * hr.Height);
-                var thumb = new RectangleF(hr.X - S(2), hy - S(3), hr.Width + S(4), S(6));
-                Theme.Fill(g, thumb, Color.White, S(3));
-                Theme.Stroke(g, thumb, Color.Black, S(3), 1f);
-
-                // Preview strip: old (left) + new (right) with sample "Aa" in ContrastInk
-                var pr = PreviewRect;
-                var picked = f.SelectedColor;
-                int half = pr.Width / 3;
-                var oldR = new Rectangle(pr.X, pr.Y, half, pr.Height);
-                var newR = new Rectangle(pr.X + half + S(4), pr.Y, pr.Width - half - S(4), pr.Height);
-                Theme.Fill(g, oldR, f.original, S(5));
-                Theme.Fill(g, newR, picked, S(5));
-                TextRenderer.DrawText(g, "Aa", fSample, newR, Theme.ContrastInk(picked),
-                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
-            }
-
-            void ApplyPoint(Point p)
-            {
-                if (dragMode == 1)
-                {
-                    var sr = SvRect;
-                    f.sat = Math.Max(0, Math.Min(1, (p.X - sr.X) / (double)Math.Max(1, sr.Width)));
-                    f.val = 1.0 - Math.Max(0, Math.Min(1, (p.Y - sr.Y) / (double)Math.Max(1, sr.Height)));
-                    f.UpdateHexText();
-                    Invalidate();
-                }
-                else if (dragMode == 2)
-                {
-                    var hr = HueRect;
-                    f.hue = Math.Max(0, Math.Min(359.99, 360.0 * (p.Y - hr.Y) / Math.Max(1, hr.Height)));
-                    InvalidateSv();
-                    f.UpdateHexText();
-                    Invalidate();
-                }
-            }
-
-            protected override void OnMouseDown(MouseEventArgs e)
-            {
-                base.OnMouseDown(e);
-                if (e.Button != MouseButtons.Left) return;
-                if (SvRect.Contains(e.Location)) { dragMode = 1; Capture = true; ApplyPoint(e.Location); }
-                else if (HueRect.Contains(e.Location)) { dragMode = 2; Capture = true; ApplyPoint(e.Location); }
-            }
-
-            protected override void OnMouseMove(MouseEventArgs e)
-            {
-                base.OnMouseMove(e);
-                if (dragMode != 0) { ApplyPoint(e.Location); return; }
-                Cursor = SvRect.Contains(e.Location) || HueRect.Contains(e.Location) ? Cursors.Hand : Cursors.Default;
-            }
-
-            protected override void OnMouseUp(MouseEventArgs e)
-            {
-                base.OnMouseUp(e);
-                if (dragMode != 0) { dragMode = 0; Capture = false; }
-            }
-
-            protected override void Dispose(bool disposing)
-            {
-                if (disposing) { svBmp?.Dispose(); hueBmp?.Dispose(); }
-                base.Dispose(disposing);
-            }
         }
     }
 }

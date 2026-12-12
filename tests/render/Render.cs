@@ -20,6 +20,9 @@ using Pulp;
 static class PulpRender
 {
     static int fails;
+    // --pictures: only the window pictures (off Windows, under Mono + Xvfb: GDI face names, real screenshots and
+    // DPI messages need Windows, so those checks are skipped)
+    static bool pictures;
     static void Check(bool ok, string what) { Console.WriteLine((ok ? "PASS  " : "FAIL  ") + what); if (!ok) fails++; }
     const BindingFlags F = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
     static string tmp;
@@ -31,6 +34,7 @@ static class PulpRender
         Directory.CreateDirectory(dir);
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
+        pictures = args.Contains("--pictures");
         try { return Run(dir); }
         finally { try { if (tmp != null) Directory.Delete(tmp, true); } catch { } }
     }
@@ -43,12 +47,14 @@ static class PulpRender
         foreach (ThemeMode m in Enum.GetValues(typeof(ThemeMode))) Check(Theme.ParseMode(Theme.ModeName(m)) == m, "round trip " + m);
         Func<Color, int, bool> hex = (c, v) => (c.ToArgb() & 0xFFFFFF) == v;
         var d = Palette.Dark;
-        Check(hex(d.Bg, 0x181818) && hex(d.Field, 0x262626) && hex(d.Card, 0x282828) && hex(d.CardSoft, 0x202020) && hex(d.ThumbBg, 0x0E0E0E)
-            && hex(d.Nav, 0x141414) && hex(d.Text, 0xE6E6E6) && hex(d.Sub, 0xA8A8A8) && hex(d.Dim, 0xA8A8A8) && d.Hairline == Color.Empty, "Dark uses the 1.5.0 colours");
+        Check(hex(d.CanvasTop, 0x1E1C27) && hex(d.CanvasBottom, 0x0E0D13) && hex(d.Text, 0xF5F4F8) && hex(d.Field, 0x121118), "Dark: the premium gradient page (#1E1C27 to #0E0D13)");
         var o = Palette.Oled;
-        Check(hex(o.Bg, 0) && hex(o.Text, 0xE6E6E6) && hex(o.Sub, 0xA8A8A8) && hex(o.Dim, 0xA8A8A8), "OLED: pure black, same title and secondary colours");
+        Check(hex(o.CanvasTop, 0) && hex(o.CanvasBottom, 0) && o.Grain == 0, "OLED: pure black page, no grain");
         var l = Palette.Light;
-        Check(hex(l.Sub, 0x4A4A4A) && hex(l.Dim, 0x4A4A4A), "Light: darker secondary text #4A4A4A");
+        Check(hex(l.Text, 0x18181D) && hex(l.Sub, 0x4A4954), "Light: dark text #18181D, secondary #4A4954");
+        foreach (var p in new[] { d, o, l })
+            foreach (var bg in new[] { p.CanvasTop, p.CanvasBottom, p.Bg })
+                Check(Contrast(p.Sub, bg) >= 4.5 && Contrast(p.Text, bg) >= 7, p.Mode + ": text and secondary text are readable on the page (" + Contrast(p.Sub, bg).ToString("0.0") + ":1)");
         Theme.SetMode(ThemeMode.Dark);
         Check(Theme.AccentText.ToArgb() == Theme.Accent.ToArgb(), "accent text unchanged on Dark");
         Theme.SetMode(ThemeMode.Light);
@@ -59,6 +65,7 @@ static class PulpRender
                     Check(!((Color)fld.GetValue(p)).IsEmpty, p.Mode + "." + fld.Name + " set");
         Check(Fonts.Family(Fonts.SansMedium) != null && Fonts.Family(Fonts.SansSemi) != null && Fonts.Family(Fonts.Sans) != null
             && Fonts.Family(Fonts.ArabicMedium) != null && Fonts.Family(Fonts.ArabicSemi) != null && Fonts.Family(Fonts.Arabic) != null, "all six bundled faces load by name on Windows");
+        if (!pictures)
         foreach (Weight w in Enum.GetValues(typeof(Weight)))
             foreach (bool ar in new[] { false, true })
             {
@@ -78,6 +85,22 @@ static class PulpRender
             using (var sf = new SettingsForm(app, "History")) { sf.CreateControl(); Save(Snap(sf), dir, n + "-4-historypage"); }
         }
 
+        // the Fizz / Echoa style pickers, and every zoom step
+        foreach (ThemeMode m in Enum.GetValues(typeof(ThemeMode)))
+        {
+            Theme.SetMode(m);
+            using (var cp = new ColorPickerForm(1f, Theme.Accent)) { cp.CreateControl(); Save(Snap(cp), dir, Theme.ModeName(m) + "-5-colourpicker"); }
+        }
+        Theme.SetMode(ThemeMode.Dark);
+        foreach (int z in new[] { 80, 150 })
+        {
+            app.S.Zoom = z;
+            Save(Panel(app), dir, "dark-zoom" + z + "-history");
+            using (var sf = new SettingsForm(app, "General")) { sf.CreateControl(); Save(Snap(sf), dir, "dark-zoom" + z + "-general"); }
+        }
+        app.S.Zoom = 100;
+        Centring(app);
+
         // Keep on top: accent button + window above others
         Theme.SetMode(ThemeMode.Dark);
         app.S.KeepOnTop = true;
@@ -92,6 +115,7 @@ static class PulpRender
         }
         app.S.KeepOnTop = false;
 
+        if (pictures) { Console.WriteLine("pictures only"); return 0; }
         LiveSwitch(app, dir);
         Fringes(app, dir);
         DpiChange(app, dir);
@@ -142,7 +166,7 @@ static class PulpRender
             b.Save(Path.Combine(img, "sample.png"), ImageFormat.Png);
             using (var t = ImageTools.Thumb(b, 256, 160)) t.Save(Path.Combine(th, "sample.png"), ImageFormat.Png);
         }
-        typeof(App).GetField("Store", F).SetValue(app, store);
+        typeof(App).GetProperty("Store", F).SetValue(app, store);
         return app;
     }
 
@@ -193,11 +217,21 @@ static class PulpRender
         // shown far off screen so child controls draw too
         c.StartPosition = FormStartPosition.Manual;
         c.ShowInTaskbar = false;
-        c.Location = new Point(-6000, -6000);
+        bool linux = Environment.OSVersion.Platform != PlatformID.Win32NT;
+        c.Location = linux ? new Point(0, 0) : new Point(-6000, -6000);
         if (!c.Visible) c.Show();
         Application.DoEvents();
         c.ActiveControl = null;   // focus decides the search box outline; keep every picture unfocused
         c.Refresh();
+        if (linux)
+        {
+            // Mono's DrawToBitmap skips child controls: copy the (virtual) screen instead
+            c.Activate(); c.ActiveControl = null; c.Refresh();
+            for (int i = 0; i < 6; i++) { Application.DoEvents(); System.Threading.Thread.Sleep(30); }
+            var shot = new Bitmap(c.ClientSize.Width, c.ClientSize.Height);
+            using (var g = Graphics.FromImage(shot)) g.CopyFromScreen(c.PointToScreen(Point.Empty), Point.Empty, shot.Size);
+            return shot;
+        }
         var b = new Bitmap(c.ClientSize.Width, c.ClientSize.Height);
         var full = new Bitmap(c.Width, c.Height);
         c.DrawToBitmap(full, new Rectangle(0, 0, c.Width, c.Height));
@@ -206,6 +240,92 @@ static class PulpRender
         using (var g = Graphics.FromImage(b)) g.DrawImage(full, new Rectangle(0, 0, b.Width, b.Height), new Rectangle(ox, oy, b.Width, b.Height), GraphicsUnit.Pixel);
         full.Dispose();
         return b;
+    }
+
+    // "centre text everywhere": at every zoom step, every settings row ends the same 16 px from its card's right edge,
+    // a row's label and its controls share one centre line, the zoom buttons' icons are drawn (not typed), and the
+    // colour picker has the same margin on the left and the right
+    static void Centring(App app)
+    {
+        var bad = new List<string>();
+        for (int z = Zoom.Min; z <= Zoom.Max; z += Zoom.StepSize)
+        {
+            app.S.Zoom = z;
+            using (var sf = new SettingsForm(app, "General"))
+            {
+                sf.CreateControl();
+                Snap(sf);
+                float s = (float)typeof(SettingsForm).GetField("s", F).GetValue(sf);
+                int inset = (int)Math.Round(16 * s);
+                foreach (var card in All(sf).OfType<SettingsCard>())
+                {
+                    if (!card.Visible && !card.Parent.Visible) { }
+                    foreach (Control c in card.Controls)
+                    {
+                        bool fills = (c.Anchor & AnchorStyles.Right) != 0;
+                        if (fills && Math.Abs(card.Width - c.Right - inset) > 1)
+                            bad.Add(z + "%: " + c.GetType().Name + " '" + c.Text + "' ends " + (card.Width - c.Right) + " px from the card edge, not " + inset);
+                        if (c.Right > card.Width - inset + 1 && !(c is Label))
+                            bad.Add(z + "%: " + c.GetType().Name + " '" + c.Text + "' runs past the right inset");
+                    }
+                    // rows: a label as tall as its row shares its centre with the controls beside it
+                    foreach (Control l in card.Controls)
+                    {
+                        if (!(l is CrispLabel) || l.Height < (int)Math.Round(30 * s) || ((Label)l).TextAlign != System.Drawing.ContentAlignment.MiddleLeft) continue;
+                        float mid = l.Top + l.Height / 2f;
+                        foreach (Control c in card.Controls)
+                            if (c != l && c.Left > l.Left && c.Top < l.Bottom && c.Bottom > l.Top && Math.Abs(c.Top + c.Height / 2f - mid) > 1)
+                                bad.Add(z + "%: " + c.GetType().Name + " beside '" + l.Text + "' is " + (c.Top + c.Height / 2f - mid) + " px off the row's centre");
+                    }
+                }
+                foreach (Control page in sf.Controls)
+                {
+                    if (!(page is SPanel)) continue;
+                    page.Visible = true;
+                    typeof(SettingsForm).GetMethod("LayoutSidebarDependent", F).Invoke(sf, null);
+                    foreach (Control c in page.Controls)
+                        if (c.Right > page.ClientSize.Width + 1) bad.Add(z + "%: '" + c.Text + "' on a settings page is wider than the page, so it would scroll sideways");
+                }
+                foreach (var rb in All(sf).OfType<RoundBtn>())
+                {
+                    var r = (RectangleF)typeof(RoundBtn).GetProperty("Circle", F).GetValue(rb);
+                    if (Math.Abs(r.X + r.Width / 2f - rb.Width / 2f) > 0.6f || Math.Abs(r.Y + r.Height / 2f - rb.Height / 2f) > 0.6f || !Icons.Has(rb.Glyph))
+                        bad.Add(z + "%: round button '" + rb.Glyph + "' not centred or not drawn");
+                }
+                var tcs = All(sf).OfType<ThemeCard>().ToList();
+                if (tcs.Count == 3 && (tcs.Select(t => t.Top).Distinct().Count() != 1 || tcs.Select(t => t.Height).Distinct().Count() != 1))
+                    bad.Add(z + "%: theme cards are not one even row");
+                var acc = All(sf).OfType<AccentPicker>().FirstOrDefault();
+                if (acc != null)
+                    for (int i = 0; i <= Theme.Presets.Length; i++)
+                    {
+                        var b = (Rectangle)typeof(AccentPicker).GetMethod("SwatchBox", F).Invoke(acc, new object[] { i });
+                        if (b.Height != acc.Height || b.Y != 0) bad.Add(z + "%: accent circle " + i + " is not on the row's centre line");
+                    }
+            }
+        }
+        app.S.Zoom = 100;
+        foreach (float sc in new[] { 1f, 1.25f, 1.5f, 2f })
+            using (var cp = new ColorPickerForm(sc, Theme.Accent))
+            {
+                var sv = (Rectangle)typeof(ColorPickerForm).GetProperty("SvRect", F).GetValue(cp);
+                var hue = (Rectangle)typeof(ColorPickerForm).GetProperty("HueRect", F).GetValue(cp);
+                var ap = (Rectangle)typeof(ColorPickerForm).GetProperty("ApplyRect", F).GetValue(cp);
+                var sw = (Rectangle)typeof(ColorPickerForm).GetProperty("SwRect", F).GetValue(cp);
+                int left = sv.X, right = cp.ClientSize.Width - hue.Right, rightB = cp.ClientSize.Width - ap.Right, rightS = cp.ClientSize.Width - sw.Right, bottom = cp.ClientSize.Height - ap.Bottom;
+                if (Math.Abs(left - right) > 1 || Math.Abs(left - rightB) > 1 || Math.Abs(left - rightS) > 1 || Math.Abs(left - bottom) > 1 || Math.Abs(left - sv.Y) > 1)
+                    bad.Add("colour picker at " + sc + "x: margins " + left + "/" + sv.Y + "/" + right + "/" + rightB + "/" + bottom + " are not even");
+            }
+        foreach (var b in bad.Distinct().Take(20)) Console.WriteLine("      " + b);
+        Check(bad.Count == 0, "Settings rows and the colour picker are evenly inset and centred at every zoom from 80% to 150%");
+    }
+
+    static IEnumerable<Control> All(Control c) { foreach (Control k in c.Controls) { yield return k; foreach (var d in All(k)) yield return d; } }
+
+    static double Contrast(Color a, Color b)
+    {
+        double la = Theme.RelativeLuminance(a), lb = Theme.RelativeLuminance(b);
+        return (Math.Max(la, lb) + 0.05) / (Math.Min(la, lb) + 0.05);
     }
 
     static Bitmap Save(Bitmap b, string dir, string name) { b.Save(Path.Combine(dir, name + ".png"), ImageFormat.Png); return b; }

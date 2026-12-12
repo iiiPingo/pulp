@@ -7,6 +7,8 @@ namespace Pulp
     // a path cut in the middle when it is too long, so the drive and the last folder stay readable
     class PathLabel : Label
     {
+        public PathLabel() { SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.ResizeRedraw, true); }
+        protected override void OnPaintBackground(PaintEventArgs e) { if (!Theme.Backdrop(e.Graphics, this, BackColor, ClientRectangle)) base.OnPaintBackground(e); }
         protected override void OnPaint(PaintEventArgs e)
         {
             Theme.Crisp(e.Graphics);
@@ -34,6 +36,7 @@ namespace Pulp
             BackColor = Theme.Bg;
             ForeColor = Theme.Text;
             KeyPreview = true;
+            SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.ResizeRedraw, true);
 
             int width = S(460), pad = S(20), inner = width - pad * 2;
             var fTitle = Theme.Lexend(Weight.Bold, 12.5f, s);
@@ -70,6 +73,9 @@ namespace Pulp
             base.OnHandleCreated(e);
             Theme.ApplyTitleBar(Handle);
         }
+
+        // the family's gradient page
+        protected override void OnPaintBackground(PaintEventArgs e) => Theme.Canvas(e.Graphics, ClientSize, ClientRectangle);
 
         protected override void OnShown(EventArgs e)
         {

@@ -45,7 +45,9 @@ namespace Pulp
         [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hWnd, int msg, IntPtr w, IntPtr l);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr w, IntPtr l);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr w, string l);
-        [DllImport("user32.dll")] public static extern bool DestroyIcon(IntPtr h);
+        [DllImport("user32.dll", EntryPoint = "DestroyIcon")] static extern bool DestroyIconRaw(IntPtr h);
+        // frees an icon handle; off Windows (the tests) there is nothing to free
+        public static bool DestroyIcon(IntPtr h) { try { return DestroyIconRaw(h); } catch (EntryPointNotFoundException) { return false; } catch (DllNotFoundException) { return false; } }
         [DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr h, int attr, ref int val, int size);
         [DllImport("user32.dll")] public static extern bool RegisterHotKey(IntPtr hWnd, int id, int fsModifiers, int vk);
         [DllImport("user32.dll")] public static extern bool UnregisterHotKey(IntPtr hWnd, int id);
@@ -54,8 +56,13 @@ namespace Pulp
         [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool QueryFullProcessImageName(IntPtr h, int flags, StringBuilder sb, ref int size);
 
-        public static readonly int WM_SHOWPULP = RegisterWindowMessage("Pulp.ShowPanel.v1");
-        public static readonly int WM_EXITPULP = RegisterWindowMessage("Pulp.Exit.v1");   // "Pulp.exe --exit" (Minibar's Stop / updates)
+        public static readonly int WM_SHOWPULP = Msg("Pulp.ShowPanel.v1");
+        public static readonly int WM_EXITPULP = Msg("Pulp.Exit.v1");   // "Pulp.exe --exit" (Minibar's Stop / updates)
+        // Minibar's "Apply theme to all apps": re-read theme= and accent= and switch live (shared-theme-contract)
+        public static readonly int WM_MBTHEME = Msg("Minibar.Theme.v1");
+
+        // 0 when Windows can't register it (or off Windows, in the tests): every check is "msg != 0 && m.Msg == msg"
+        static int Msg(string name) { try { return RegisterWindowMessage(name); } catch { return 0; } }
 
         public static string ClassOf(IntPtr h)
         {

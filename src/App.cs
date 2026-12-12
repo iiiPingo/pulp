@@ -21,12 +21,14 @@ namespace Pulp
                 bool exit = args.Contains("--exit");
                 if (!created)
                 {
-                    Native.PostMessage((IntPtr)0xffff, exit ? Native.WM_EXITPULP : Native.WM_SHOWPULP, IntPtr.Zero, IntPtr.Zero);
+                    if ((exit ? Native.WM_EXITPULP : Native.WM_SHOWPULP) != 0)
+                        Native.PostMessage((IntPtr)0xffff, exit ? Native.WM_EXITPULP : Native.WM_SHOWPULP, IntPtr.Zero, IntPtr.Zero);
                     return;
                 }
                 if (exit) return;   // asked to close, but Pulp wasn't running
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
+                FocusRing.Install();   // switches and buttons show a focus ring only while the keyboard is in use
                 Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
                 Application.ThreadException += (o, e) => Log.Crash(e.Exception);
                 AppDomain.CurrentDomain.UnhandledException += (o, e) => Log.Crash(e.ExceptionObject as Exception);
@@ -162,8 +164,9 @@ namespace Pulp
             {
                 if (m.Msg == 0x031D) app.OnClipboardUpdate();
                 else if (m.Msg == 0x0312) app.OnHotkey();
-                else if (m.Msg == Native.WM_SHOWPULP) app.OpenFromTray();
-                else if (m.Msg == Native.WM_EXITPULP) app.ExitSoon();
+                else if (Native.WM_SHOWPULP != 0 && m.Msg == Native.WM_SHOWPULP) app.OpenFromTray();
+                else if (Native.WM_EXITPULP != 0 && m.Msg == Native.WM_EXITPULP) app.ExitSoon();
+                else if (Native.WM_MBTHEME != 0 && m.Msg == Native.WM_MBTHEME) app.TakeOutsideTheme();
                 else if (m.Msg == 0x0016 /* WM_ENDSESSION */ && m.WParam != IntPtr.Zero) app.OnSessionEnd();
             }
             catch (Exception ex) { Log.Crash(ex); }
@@ -883,6 +886,20 @@ namespace Pulp
             catch (Exception ex) { Log.Crash(ex); }
         }
 
+        // UI zoom (80% to 150%): one zoom for the history window and the settings window, saved as zoom= in settings.ini
+        public void SetZoom(int pct)
+        {
+            try { Panel.SetZoom(pct); }
+            catch (Exception ex) { Log.Crash(ex); }
+        }
+
+        // called by the history window after it took a new zoom (Ctrl + wheel there, or the buttons in Settings)
+        public void ZoomChanged()
+        {
+            try { if (settingsForm != null && !settingsForm.IsDisposed) settingsForm.ApplyZoom(); }
+            catch (Exception ex) { Log.Crash(ex); }
+        }
+
         // Keep on top (button at the right of the filter row): applied at once, saved in settings.ini
         public void SetKeepOnTop(bool on)
         {
@@ -928,6 +945,23 @@ namespace Pulp
                 UpdateTray();
                 Panel.ApplyTheme(before, accentBefore);
                 if (settingsForm != null && !settingsForm.IsDisposed) settingsForm.ApplyTheme(before, accentBefore);
+            }
+            catch (Exception ex) { Log.Crash(ex); }
+        }
+
+        // Minibar's "Apply theme to all apps" wrote theme= and accent= into pulp-settings.ini and broadcast Minibar.Theme.v1.
+        // Only those two keys are read back (everything else in memory may be newer than the file), then applied live
+        // through the same paths as the Settings window, so the next save keeps them.
+        public void TakeOutsideTheme() => TakeOutsideTheme(Settings.Load());
+
+        public void TakeOutsideTheme(Settings f)
+        {
+            try
+            {
+                if (f == null || f.FirstRun) return;   // no file: nothing written for Pulp
+                if (f.Theme != Theme.Mode) ApplyTheme(f.Theme);
+                var want = Theme.TryHex(f.Accent, out var c) ? c : Theme.DefaultAccent;   // empty or the default hex = tangerine
+                if (want.ToArgb() != Theme.Accent.ToArgb()) ApplyAccent(want);   // the swatch row reads Theme.Accent as it paints
             }
             catch (Exception ex) { Log.Crash(ex); }
         }

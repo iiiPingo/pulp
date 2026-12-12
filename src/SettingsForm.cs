@@ -54,9 +54,9 @@ namespace Pulp
         {
             var g = e.Graphics;
             Theme.Crisp(g);
-            g.Clear(Parent != null ? Parent.BackColor : Theme.Bg);
+            Theme.Back(g, this, Parent != null ? Parent.BackColor : Theme.Bg);   // the page's gradient round the corners
             var r = new RectangleF(0, 0, Width, Height);
-            Surface.FillCard(g, r, S(10), s);
+            Theme.Tile(g, r, Theme.Card, S(12), s);   // glass over the gradient, lit along the top
             if (!string.IsNullOrEmpty(title))
             {
                 TextRenderer.DrawText(g, title, fHead, new Rectangle(S(16), S(10), Math.Max(0, Width - S(32)), S(24)), Theme.Text,
@@ -94,7 +94,7 @@ namespace Pulp
         protected override void OnPaint(PaintEventArgs e)
         {
             Theme.Crisp(e.Graphics);
-            e.Graphics.Clear(Parent != null ? Parent.BackColor : Theme.Bg);
+            Theme.Back(e.Graphics, this);
             var r = new RectangleF(0, 0, Width, Height);
             Surface.FillRecessed(e.Graphics, r, S(8), s, focusAlpha, Box.ReadOnly && Box.Multiline);
         }
@@ -150,32 +150,27 @@ namespace Pulp
         {
             var g = e.Graphics;
             Theme.Crisp(g);
-            g.Clear(Parent != null ? Parent.BackColor : BackColor);
+            Theme.Back(g, this);
             float t = Math.Max(0f, Math.Min(1f, anim));
             var pill = new RectangleF(S(1), (Height - S(20)) / 2f, S(40), S(20));
+            bool ring = FocusRing.Show(this);   // only while the keyboard is in use (see FocusRing)
+            // off: a sunken well; on: the lit accent, faded in as the knob travels
+            Theme.Well(g, pill, pill.Height / 2f, s);
             if (t > 0.01f)
             {
-                if (Enabled) Surface.FillAccentPill(g, pill, pill.Height / 2f, s);
-                else Theme.Fill(g, pill, Theme.Dim, pill.Height / 2f);
-                if (t < 0.99f)
-                {
-                    int offA = (int)Math.Round((1f - t) * 255);
-                    Theme.Fill(g, pill, Color.FromArgb(offA, Theme.Field), pill.Height / 2f);
-                    Theme.Stroke(g, pill, Color.FromArgb(offA, Focused ? Theme.Text : Theme.Sub), pill.Height / 2f, Math.Max(1, s));
-                }
+                int a = (int)Math.Round(255 * Math.Min(1f, t * 1.4f));
+                if (Enabled) Theme.AccentFill(g, pill, pill.Height / 2f, 0, a);
+                else Theme.Fill(g, pill, Color.FromArgb(a, Theme.Dim), pill.Height / 2f);
             }
-            else
-            {
-                Surface.FillRecessed(g, pill, pill.Height / 2f, s, Focused ? 0.6f : 0f);
-                Theme.Stroke(g, new RectangleF(pill.X + 0.5f, pill.Y + 0.5f, pill.Width - 1f, pill.Height - 1f), Focused ? Theme.Text : Theme.Sub, pill.Height / 2f, Math.Max(1, s));
-            }
+            if (ring) Theme.Stroke(g, RectangleF.Inflate(pill, S(2), S(2)), Theme.AccentText, pill.Height / 2f + S(2), Math.Max(1, s));
             float d = S(12) + (S(14) - S(12)) * t;
             float kxOff = pill.X + S(4);
             float kxOn = pill.Right - S(3) - d;
             float kx = kxOff + (kxOn - kxOff) * t;
             Color knobC = Theme.Mix(Theme.Sub, Theme.KnobOn, t);
-            using (var b = new SolidBrush(knobC))
-                g.FillEllipse(b, kx, pill.Y + (pill.Height - d) / 2f, d, d);
+            var knob = new RectangleF(kx, pill.Y + (pill.Height - d) / 2f, d, d);
+            if (!Theme.IsLight) using (var sh = new SolidBrush(Color.FromArgb(50, 0, 0, 0))) g.FillEllipse(sh, knob.X, knob.Y + Math.Max(1, s), d, d);
+            using (var b = new SolidBrush(knobC)) g.FillEllipse(b, knob);
             TextRenderer.DrawText(g, Text, Font, new Rectangle(S(52), 0, Width - S(52), Height), Enabled ? ForeColor : Theme.Dim,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
         }
@@ -209,12 +204,13 @@ namespace Pulp
         {
             var g = e.Graphics;
             Theme.Crisp(g);
-            g.Clear(Parent != null ? Parent.BackColor : BackColor);
+            Theme.Back(g, this);
             var r = new RectangleF(0, 0, Width, Height);
             float rad = S(8);
             Color fg;
             if (Primary)
             {
+                if (hover && !down) Theme.Halo(g, r, rad, Theme.Accent, S(3), Theme.IsLight ? 50 : 80);
                 Surface.FillAccentPill(g, r, rad, s, hover && !down);
                 fg = Theme.Ink;
             }
@@ -229,8 +225,8 @@ namespace Pulp
                 if (hover || down) Surface.FillAccentHover(g, r, rad, down ? 1.6f : 0.9f);
                 fg = Danger ? Theme.DangerText : Theme.Text;
             }
-            if (Focused && !Primary)
-                Theme.Stroke(g, new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f), Theme.Accent, rad, Math.Max(1, s));
+            if (FocusRing.Show(this))   // only while the keyboard is in use (see FocusRing)
+                Theme.Stroke(g, new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f), Primary ? Theme.Ink : Theme.AccentText, rad, Math.Max(1, s));
             if (Selected)
                 Theme.Fill(g, new RectangleF(Width / 2f - S(8), Height - S(5), S(16), S(2.5f)), Theme.Accent, S(1.25f));
             TextRenderer.DrawText(g, Text, Font, new Rectangle(0, 0, Width, Height), fg,
@@ -303,9 +299,11 @@ namespace Pulp
         {
             var g = e.Graphics;
             Theme.Crisp(g);
-            g.Clear(Parent != null ? Parent.BackColor : BackColor);
+            Theme.Back(g, this);
             var track = new RectangleF(0, 0, Width, Height);
-            Surface.FillRecessed(g, track, S(9), s, Focused ? 0.6f : 0f);
+            Theme.Well(g, track, S(9), s);   // a sunken groove the chosen pill slides along
+            if (FocusRing.Show(this))   // only while the keyboard is in use (see FocusRing)
+                Theme.Stroke(g, new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f), Theme.AccentText, S(9), Math.Max(1, s));
             if (!pillInit) { pillInit = true; pillX = Cell(index).X; }
             int cellW = (Width - S(8)) / Items.Length;
             for (int i = 0; i < Items.Length; i++)
@@ -314,7 +312,7 @@ namespace Pulp
                     Surface.FillAccentHover(g, Cell(i), S(6), 1.0f);
             }
             var activeR = new RectangleF(pillX, S(4), cellW, Height - S(8));
-            Surface.FillCard(g, activeR, S(6), s, selected: true);
+            Theme.Tile(g, activeR, Theme.CardHi, S(6), s);   // the chosen one: brighter glass with a lit edge
             Theme.Fill(g, new RectangleF(activeR.X + activeR.Width / 2f - S(8), activeR.Bottom - S(4), S(16), S(2.5f)), Theme.Accent, S(1.25f));
             for (int i = 0; i < Items.Length; i++)
             {
@@ -326,12 +324,11 @@ namespace Pulp
         }
     }
 
-    // Blend-style accent swatch row with spring hover (naturalFreq: 38f, dampingRatio: 0.7f),
-    // selected outer ring + inner card gap ring, and "+" custom colour picker button.
+    // The accent swatch row (the same as Echoa's): lit accent circles in even 36 px cells, a ring that fades in on hover
+    // and stays on the chosen one, and a drawn "+" in a small glass circle for a colour of your own.
     class AccentPicker : Control
     {
         readonly float s;
-        readonly Font fPlus;
         readonly Dictionary<string, float> swT = new Dictionary<string, float>();
         string hoverKey;
         public event Action<Color> ColorPicked;
@@ -340,40 +337,30 @@ namespace Pulp
         public AccentPicker(float scale)
         {
             s = scale;
-            fPlus = Theme.Lexend(Weight.Bold, 11f, scale);
             BackColor = Theme.Card;
             ForeColor = Theme.Text;
             Cursor = Cursors.Hand;
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
-            Height = S(34);
+            Height = S(36);
         }
 
         int S(float v) => (int)Math.Round(v * s);
-        float Sf(float v) => v * s;
         float SwT(string key) => swT.TryGetValue(key, out float v) ? v : 0f;
-        static float Lerp(float a, float b, float t) => a + (b - a) * t;
+        int Count => Theme.Presets.Length + 1;
+        int CellW => Math.Max(1, Math.Min(S(36), Width / Count));
 
         void SwatchAnim(string key, float to)
         {
-            Motion.SpringTo(this, "sw:" + key, to, omega: 38f, onUpdate: v => { swT[key] = v; if (!IsDisposed) Invalidate(); }, initial: SwT(key), dampingRatio: 0.7f);
+            Motion.SpringTo(this, "sw:" + key, to, omega: 34f, onUpdate: v => { swT[key] = v; if (!IsDisposed) Invalidate(); }, initial: SwT(key), dampingRatio: 0.7f);
         }
 
-        Rectangle SwatchBox(int i)
-        {
-            int total = Theme.Presets.Length + 1;
-            int d = S(24);
-            int pad = S(4);
-            int span = Math.Max(d, Width - pad * 2 - d);
-            int x = pad + span * i / Math.Max(1, total - 1);
-            int y = (Height - d) / 2;
-            return new Rectangle(x, y, d, d);
-        }
+        // cell i (the last one is "+"), each the full height of the row so every circle sits on the row's centre line
+        internal Rectangle SwatchBox(int i) => new Rectangle(i * CellW, 0, CellW, Height);
 
         string HitAt(Point p)
         {
-            for (int i = 0; i < Theme.Presets.Length; i++)
-                if (Rectangle.Inflate(SwatchBox(i), S(3), S(3)).Contains(p)) return "p:" + i;
-            if (Rectangle.Inflate(SwatchBox(Theme.Presets.Length), S(3), S(3)).Contains(p)) return "custom";
+            for (int i = 0; i < Count; i++)
+                if (SwatchBox(i).Contains(p)) return i == Theme.Presets.Length ? "custom" : "p:" + i;
             return null;
         }
 
@@ -394,12 +381,7 @@ namespace Pulp
         protected override void OnMouseLeave(EventArgs e)
         {
             base.OnMouseLeave(e);
-            if (hoverKey != null)
-            {
-                SwatchAnim(hoverKey, 0f);
-                hoverKey = null;
-                Invalidate();
-            }
+            if (hoverKey != null) { SwatchAnim(hoverKey, 0f); hoverKey = null; Invalidate(); }
         }
 
         protected override void OnMouseUp(MouseEventArgs e)
@@ -417,41 +399,36 @@ namespace Pulp
         {
             var g = e.Graphics;
             Theme.Crisp(g);
-            g.Clear(Parent != null ? Parent.BackColor : BackColor);
-
+            Theme.Back(g, this);
             var picked = Theme.Accent;
-            bool isPreset = false;
-            for (int i = 0; i < Theme.Presets.Length; i++)
+            bool isPreset = Array.Exists(Theme.Presets, c => c.ToArgb() == picked.ToArgb());
+            float k = CellW / (float)S(36);
+            for (int i = 0; i < Count; i++)
             {
-                string key = "p:" + i;
-                var box = SwatchBox(i);
-                var mid = new PointF(box.X + box.Width / 2f, box.Y + box.Height / 2f);
-                bool sel = Theme.Presets[i].ToArgb() == picked.ToArgb();
-                if (sel)
+                var cell = SwatchBox(i);
+                bool custom = i == Theme.Presets.Length;
+                string key = custom ? "custom" : "p:" + i;
+                bool sel = custom ? !isPreset : Theme.Presets[i].ToArgb() == picked.ToArgb();
+                float hov = SwT(key);
+                var mid = new PointF(cell.X + cell.Width / 2f, cell.Y + cell.Height / 2f);
+                float ring = Math.Max(sel ? 1f : 0f, hov * 0.75f);
+                if (ring > 0.02f)
                 {
-                    isPreset = true;
-                    Theme.Disc(g, mid, box.Width / 2f + Sf(2f), Theme.Text);
-                    Theme.Disc(g, mid, box.Width / 2f, Theme.Card);
+                    float outer = (13.6f + 1.8f * ring) * s * k;
+                    Color rc = sel ? Theme.Text : Theme.Mix(Theme.Sub, Theme.Text, 0.3f);
+                    float w = 1.8f * s * k, rr = outer - w / 2f;
+                    using (var pen = new Pen(Color.FromArgb((int)Math.Round(255 * Math.Min(1f, ring)), rc), w))
+                        g.DrawEllipse(pen, mid.X - rr, mid.Y - rr, rr * 2f, rr * 2f);
                 }
-                float inset = sel ? Sf(2.5f) : Lerp(Sf(3f), Sf(0.5f), SwT(key));
-                Theme.Disc(g, mid, box.Width / 2f - inset, Theme.Presets[i]);
-            }
-
-            var cbox = SwatchBox(Theme.Presets.Length);
-            var cmid = new PointF(cbox.X + cbox.Width / 2f, cbox.Y + cbox.Height / 2f);
-            bool customSel = !isPreset;
-            if (customSel)
-            {
-                Theme.Disc(g, cmid, cbox.Width / 2f + Sf(2f), Theme.Text);
-                Theme.Disc(g, cmid, cbox.Width / 2f, Theme.Card);
-            }
-            Color cFill = customSel ? picked : (hoverKey == "custom" ? Theme.CardHover : Theme.CardHi);
-            float cInset = customSel ? Sf(2.5f) : Lerp(Sf(2f), Sf(0.5f), SwT("custom"));
-            Theme.Disc(g, cmid, cbox.Width / 2f - cInset, cFill);
-            if (!customSel)
-            {
-                TextRenderer.DrawText(g, "+", fPlus, cbox, hoverKey == "custom" ? Theme.Text : Theme.Sub,
-                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
+                float r = (10.8f + 1.2f * hov) * s * k;
+                var sr = new RectangleF(mid.X - r, mid.Y - r, r * 2f, r * 2f);
+                if (custom && isPreset)
+                {
+                    Surface.FillCard(g, sr, r, s, selected: false, hovered: hov > 0.5f);
+                    // drawn, not typed: a typed "+" sits off the middle of the circle (the font's own spacing), a drawn one cannot
+                    Icons.Draw(g, "\uE710", sr, hoverKey == "custom" ? Theme.Text : Theme.Sub, r * 1.15f);
+                }
+                else Theme.AccentFill(g, sr, r, hov, 255, custom ? picked : Theme.Presets[i]);
             }
         }
 
@@ -459,6 +436,135 @@ namespace Pulp
         {
             if (disposing) Motion.CancelOwner(this);
             base.Dispose(disposing);
+        }
+    }
+
+    // A clickable mini preview of one theme (the same cards as Fizz): that theme's own gradient page, side menu,
+    // a glass card with two text lines and an accent switch, and the name under it. The chosen one gets the accent edge.
+    class ThemeCard : Control
+    {
+        readonly Palette pal;
+        readonly float s;
+        bool hover;
+        bool selected;
+        public readonly ThemeMode Mode;
+        public event Action<ThemeMode> Picked;
+
+        public ThemeCard(ThemeMode mode, string name, float scale)
+        {
+            Mode = mode;
+            pal = Palette.For(mode);
+            s = scale;
+            Text = name;
+            Font = Theme.Lexend(Weight.Medium, 10f, scale);
+            Cursor = Cursors.Hand;
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.Selectable, true);
+        }
+        int S(float v) => (int)Math.Round(v * s);
+        Color Rim => pal.Hairline.A > 0 ? pal.Hairline : pal.EdgeTop;   // Dark has no hairline, so its lit edge stands in
+        public bool Selected { get => selected; set { if (selected == value) return; selected = value; Invalidate(); } }
+        protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); hover = true; Invalidate(); }
+        protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); hover = false; Invalidate(); }
+        protected override void OnClick(EventArgs e) { base.OnClick(e); if (!selected) Picked?.Invoke(Mode); }
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            base.OnKeyDown(e);
+            if (e.KeyCode == Keys.Space || e.KeyCode == Keys.Enter) { OnClick(EventArgs.Empty); e.Handled = true; }
+        }
+        protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Invalidate(); }
+        protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Invalidate(); }
+
+        // the name strip under the preview
+        internal Rectangle LabelRect => new Rectangle(S(12), Height - S(30), Width - S(24), S(26));
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            Theme.Crisp(g);
+            Theme.Back(g, this);
+            var outer = new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f);
+            float rad = S(10);
+            if (selected) Theme.Halo(g, outer, rad, Theme.Accent, S(4), Theme.IsLight ? 40 : 60);
+            Surface.FillCard(g, outer, rad, s, selected: false, hovered: hover && !selected);
+            if (selected) Theme.Fill(g, outer, Color.FromArgb(Theme.IsLight ? 22 : 30, Theme.Accent), rad);
+            if (selected) Theme.Stroke(g, outer, Theme.Accent, rad, Math.Max(1.5f, s * 1.5f));
+            else if (FocusRing.Show(this)) Theme.Stroke(g, outer, Theme.AccentText, rad, Math.Max(1, s));
+
+            // the mini window, in that theme's own colours
+            var win = new RectangleF(S(10) + 0.5f, S(10) + 0.5f, Width - S(20) - 1, Height - S(30) - S(14));
+            if (win.Width > 8 && win.Height > 8)
+            {
+                using (var path = Theme.Round(win, S(6)))
+                {
+                    using (var b = new LinearGradientBrush(new RectangleF(win.X, win.Y - 1, win.Width, win.Height + 2), pal.CanvasTop, pal.CanvasBottom, 90f))
+                        g.FillPath(b, path);
+                    var st = g.Save();
+                    g.SetClip(path);
+                    var nav = new RectangleF(win.X, win.Y, win.Width * 0.24f, win.Height);
+                    using (var b = new SolidBrush(pal.NavShade)) g.FillRectangle(b, nav);
+                    g.Restore(st);
+                    using (var pen = new Pen(Palette.Over(pal.CanvasTop, Rim), 1f)) g.DrawPath(pen, path);
+                }
+                var card = new RectangleF(win.X + win.Width * 0.24f + S(8), win.Y + S(8), win.Width * 0.76f - S(16), win.Height - S(16));
+                if (card.Width > 8 && card.Height > 8)
+                {
+                    using (var path = Theme.Round(card, S(4)))
+                    {
+                        using (var b = new SolidBrush(Palette.Over(pal.Bg, pal.GCard))) g.FillPath(b, path);
+                        using (var pen = new Pen(Palette.Over(pal.Bg, Rim), 1f)) g.DrawPath(pen, path);
+                    }
+                    float lh = Math.Max(2f, S(4));
+                    using (var b = new SolidBrush(pal.Text)) g.FillRectangle(b, card.X + S(8), card.Y + S(8), card.Width * 0.55f, lh);
+                    using (var b = new SolidBrush(pal.Sub)) g.FillRectangle(b, card.X + S(8), card.Y + S(8) + lh * 2.2f, card.Width * 0.38f, lh);
+                    float th = S(10), tw = S(18);
+                    Theme.AccentFill(g, new RectangleF(card.Right - tw - S(8), card.Bottom - th - S(8), tw, th), th / 2);
+                }
+            }
+            var lr = LabelRect;
+            TextRenderer.DrawText(g, Text, Font, lr, selected ? Theme.Text : Theme.Sub,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
+            if (selected)
+            {
+                float d = S(8);
+                using (var b = new SolidBrush(Theme.Accent)) g.FillEllipse(b, lr.Right - d, lr.Y + (lr.Height - d) / 2f, d, d);
+            }
+        }
+    }
+
+    // A round icon button (zoom out / zoom in): the icon is drawn, not typed, so it sits exactly in the middle at every size.
+    class RoundBtn : Control
+    {
+        readonly float s;
+        public string Glyph;
+        bool hover, down;
+        public RoundBtn(string glyph, float scale)
+        {
+            Glyph = glyph;
+            s = scale;
+            Cursor = Cursors.Hand;
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.Selectable, true);
+            Size = new Size(S(32), S(32));
+        }
+        int S(float v) => (int)Math.Round(v * s);
+        protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); hover = true; Invalidate(); }
+        protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); hover = down = false; Invalidate(); }
+        protected override void OnMouseDown(MouseEventArgs e) { base.OnMouseDown(e); down = true; Invalidate(); }
+        protected override void OnMouseUp(MouseEventArgs e) { base.OnMouseUp(e); down = false; Invalidate(); }
+        protected override void OnKeyDown(KeyEventArgs e) { base.OnKeyDown(e); if (e.KeyCode == Keys.Space || e.KeyCode == Keys.Enter) OnClick(EventArgs.Empty); }
+        protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Invalidate(); }
+        protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Invalidate(); }
+        // the circle: as big as the shorter side, in the middle
+        internal RectangleF Circle { get { float d = Math.Min(Width, Height) - 1f; return new RectangleF((Width - d) / 2f, (Height - d) / 2f, d, d); } }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            Theme.Crisp(g);
+            Theme.Back(g, this);
+            var r = Circle;
+            Surface.FillCard(g, r, r.Height / 2f, s, selected: false, hovered: hover || down);
+            if (hover || down) Surface.FillAccentHover(g, r, r.Height / 2f, down ? 1.6f : 0.9f);
+            if (FocusRing.Show(this)) Theme.Stroke(g, r, Theme.AccentText, r.Height / 2f, Math.Max(1, s));
+            Icons.Draw(g, Glyph, r, Enabled ? Theme.Text : Theme.Dim, r.Height * 0.5f);
         }
     }
 
@@ -488,7 +594,10 @@ namespace Pulp
         FlatBtn restoreBtn;   // only there when History\ holds a backup
         FlatBtn rulesMine, rulesBuiltIn;
         ComboBox runningApps;
-        Segmented themePick;
+        ThemeCard[] themeCards;
+        CrispLabel zoomValue;
+        float dpi;              // the monitor's own scale; s is this times the UI zoom
+        int workH;              // height of the screen's work area, so a big zoom never makes the window taller than the screen
         AccentPicker accentPick;
         readonly WindowIcon winIcon = new WindowIcon();
         Hotkey pendingHotkey;
@@ -500,7 +609,8 @@ namespace Pulp
         int NavCollapsed => S(52);
         int NavW => (int)Math.Round(navWAnim > 0 ? navWAnim : (sidebarCollapsed ? NavCollapsed : NavExpanded));
         int W => S(720);
-        int H => S(620);
+        int H => Math.Min(S(620), Math.Max(S(360), workH - (int)Math.Round(56 * dpi)));
+        float ZoomedScale(float d) => d * Zoom.Clamp(app.S.Zoom) / 100f;
         Rectangle Content => new Rectangle(NavW + S(20), S(16), W - NavW - S(40), H - S(82));
         Rectangle ToggleRect => new Rectangle(sidebarCollapsed ? (NavW - S(32)) / 2 : NavW - S(38), S(19), S(32), S(32));
 
@@ -517,7 +627,8 @@ namespace Pulp
             ForeColor = Theme.Text;
             KeyPreview = true;
             SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
-            s = Dpi.ForPoint(Cursor.Position);   // it opens centred on the screen under the mouse
+            dpi = Dpi.ForPoint(Cursor.Position);   // it opens centred on the screen under the mouse
+            s = ZoomedScale(dpi);
             sidebarCollapsed = app.S.SidebarCollapsed;
             navWAnim = sidebarCollapsed ? NavCollapsed : NavExpanded;
             navTip = Tips.Make(() => s);
@@ -538,6 +649,8 @@ namespace Pulp
 
         void Build(string startPage)
         {
+            try { workH = Screen.FromPoint(IsHandleCreated ? new Point(Left + Width / 2, Top + Height / 2) : Cursor.Position).WorkingArea.Height; }
+            catch { workH = 100000; }
             ClientSize = new Size(W, H);
             navWAnim = sidebarCollapsed ? NavCollapsed : NavExpanded;
             navPillInit = false;
@@ -559,7 +672,35 @@ namespace Pulp
             CancelButton = null;
 
             int start = Array.IndexOf(pages, startPage ?? "");
+            AnchorCardRows();
             ShowPage(start < 0 ? 0 : start);
+            LayoutSidebarDependent();
+        }
+
+        // Card rows keep their right inset when a card gets wider or narrower (side menu folded, scroll bar shown):
+        // whatever was laid out to end 16 px from the card's right edge stays 16 px from it.
+        void AnchorCardRows()
+        {
+            foreach (var p in pagePanels)
+                foreach (Control card in p.Controls)
+                {
+                    if (!(card is SettingsCard)) continue;
+                    int right = card.Width - S(16);
+                    foreach (Control c in card.Controls)
+                    {
+                        if (Math.Abs(c.Right - right) > 1) continue;
+                        c.Anchor = c.Left < card.Width / 2 ? AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right : AnchorStyles.Top | AnchorStyles.Right;
+                    }
+                }
+        }
+
+        // the width every card on a page gets: the whole page, less the scroll bar when the page has to scroll
+        internal static int CardWidth(Panel p, float scale)
+        {
+            int bottom = 0;
+            foreach (Control c in p.Controls) bottom = Math.Max(bottom, c.Bottom - p.AutoScrollPosition.Y);
+            bool scrolls = bottom > p.ClientSize.Height + 1;
+            return p.Width - (scrolls ? SystemInformation.VerticalScrollBarWidth + (int)Math.Round(6 * scale) : 0);
         }
 
         void LayoutSidebarDependent()
@@ -569,9 +710,10 @@ namespace Pulp
             {
                 p.Location = c.Location;
                 p.Size = c.Size;
-                int cardW = c.Width - (p.VerticalScroll.Visible ? SystemInformation.VerticalScrollBarWidth + S(4) : 0);
+                int cardW = CardWidth(p, s);
+                // cards and the page's note line are never wider than the page beside its scroll bar, so it never scrolls sideways
                 foreach (Control child in p.Controls)
-                    if (child is SettingsCard) child.Width = cardW;
+                    if ((child is SettingsCard || (child is Label l && !l.AutoSize)) && child.Width != cardW) child.Width = cardW;
             }
             if (status != null && cancelBtn != null)
             {
@@ -617,10 +759,40 @@ namespace Pulp
             ActiveControl = null;
             if (hotkeyBox.Box.Focused) Focus();
             float d = Dpi.ForWindow(Handle);
-            if (Math.Abs(d - s) > 0.001f) Rescale(d, null);
+            if (Math.Abs(d - dpi) > 0.001f) Rescale(d, null);
         }
 
+        // a new monitor scale (d): the same zoom on top of it
         public void Rescale(float d, Rectangle? suggested)
+        {
+            if (d > 0.25f) dpi = d;
+            RebuildAt(ZoomedScale(dpi), suggested);
+        }
+
+        // the UI zoom changed (here or in the history window): rebuild at the new size where the window is now
+        public void ApplyZoom()
+        {
+            if (IsDisposed) return;
+            RebuildAt(ZoomedScale(dpi), Visible ? new Rectangle(Location, Size) : (Rectangle?)null);
+            KeepOnScreen();
+        }
+
+        void KeepOnScreen()
+        {
+            if (!Visible) return;
+            try
+            {
+                var wa = Screen.FromControl(this).WorkingArea;
+                int x = Math.Max(wa.Left, Math.Min(Left, wa.Right - Width));
+                int y = Math.Max(wa.Top, Math.Min(Top, wa.Bottom - Height));
+                if (x != Left || y != Top) Location = new Point(x, y);
+            }
+            catch { }
+        }
+
+        void SetZoom(int pct) => app.SetZoom(pct);
+
+        void RebuildAt(float d, Rectangle? suggested)
         {
             if (Math.Abs(d - s) < 0.001f) { if (suggested.HasValue) Location = suggested.Value.Location; return; }
             var on = new[] { tPaste.On, tHide.On, tStart.On, tPaused.On, tSmoothUi.On, tImages.On, tClean.On };
@@ -661,7 +833,7 @@ namespace Pulp
         public void ApplyTheme(Palette before, Color accentBefore)
         {
             Theme.Recolour(this, before, accentBefore);
-            if (themePick != null) themePick.Index = (int)Theme.Mode;
+            if (themeCards != null) foreach (var tc in themeCards) tc.Selected = tc.Mode == Theme.Mode;
             if (IsHandleCreated) Theme.ApplyTitleBar(Handle);
             winIcon.Apply(this, app.AppIcon);
             Invalidate(true);
@@ -705,6 +877,43 @@ namespace Pulp
                 : "Found " + found.Count + " backups, newest " + PulpPanel.FmtSize(b.Bytes);
         }
 
+        // Ctrl + = / - / 0 zoom the whole UI, as in the history window
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            if (!(hotkeyBox != null && hotkeyBox.Box.Focused) && (keyData & Keys.Control) != 0 && (keyData & Keys.Alt) == 0)
+            {
+                var k = keyData & Keys.KeyCode;
+                if (k == Keys.Oemplus || k == Keys.Add) { SetZoom(Zoom.Step(app.S.Zoom, 1)); return true; }
+                if (k == Keys.OemMinus || k == Keys.Subtract) { SetZoom(Zoom.Step(app.S.Zoom, -1)); return true; }
+                if (k == Keys.D0 || k == Keys.NumPad0) { SetZoom(Zoom.Normal); return true; }
+            }
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
+
+        // Ctrl + mouse wheel anywhere over this window zooms too (the wheel would otherwise go to the page under the pointer)
+        sealed class WheelZoom : IMessageFilter
+        {
+            readonly SettingsForm f;
+            int acc;
+            public WheelZoom(SettingsForm form) { f = form; }
+            public bool PreFilterMessage(ref Message m)
+            {
+                if (m.Msg != 0x020A || f.IsDisposed || !f.ContainsFocus) return false;   // WM_MOUSEWHEEL, only while this window is active
+                if ((Control.ModifierKeys & Keys.Control) == 0) return false;
+                int delta = (short)((long)m.WParam >> 16 & 0xFFFF);
+                acc += delta;
+                if (Math.Abs(acc) >= 120) { f.SetZoom(Zoom.Step(f.app.S.Zoom, acc)); acc = 0; }
+                return true;
+            }
+        }
+        WheelZoom wheelZoom;
+
+        protected override void OnActivated(EventArgs e)
+        {
+            base.OnActivated(e);
+            if (wheelZoom == null) { wheelZoom = new WheelZoom(this); Application.AddMessageFilter(wheelZoom); }
+        }
+
         protected override void OnKeyDown(KeyEventArgs e)
         {
             base.OnKeyDown(e);
@@ -713,6 +922,7 @@ namespace Pulp
 
         protected override void OnFormClosed(FormClosedEventArgs e)
         {
+            if (wheelZoom != null) { Application.RemoveMessageFilter(wheelZoom); wheelZoom = null; }
             Motion.CancelOwner(this);
             base.OnFormClosed(e);
             if (hotkeySuspended) { app.ResumeHotkey(); hotkeySuspended = false; }
@@ -729,7 +939,7 @@ namespace Pulp
         Panel NewPage(string title, string subtitle, out int y)
         {
             var c = Content;
-            var p = new Panel { Location = c.Location, Size = c.Size, BackColor = Theme.Bg, Font = fBody, Visible = false, AutoScroll = true };
+            var p = new SPanel { Location = c.Location, Size = c.Size, BackColor = Theme.Bg, Font = fBody, Visible = false, AutoScroll = true };
             Ux.DarkScrollbars(p);
             p.Controls.Add(new CrispLabel { Text = title, Font = fTitle, ForeColor = Theme.Text, AutoSize = true, Location = new Point(0, 0), BackColor = Theme.Bg });
             if (subtitle != null)
@@ -756,6 +966,14 @@ namespace Pulp
             int sx = S(x);
             var l = new CrispLabel { Text = text, Font = f ?? fBody, ForeColor = color ?? Theme.Text, BackColor = p.BackColor, AutoSize = h == 0 && w == 0, Location = new Point(sx, y) };
             if (h > 0 || w > 0) l.Size = new Size(w > 0 ? w : Math.Max(S(40), p.Width - sx - S(16)), h > 0 ? h : S(20));
+            p.Controls.Add(l);
+            return l;
+        }
+
+        // a row's label, as tall as the row and centred on it, so it lines up with the controls beside it
+        Label RowLabel(Control p, string text, int y, int rowH, int w)
+        {
+            var l = new CrispLabel { Text = text, Font = fBody, ForeColor = Theme.Text, BackColor = p.BackColor, AutoSize = false, TextAlign = ContentAlignment.MiddleLeft, Location = new Point(S(16), y), Size = new Size(w, rowH) };
             p.Controls.Add(l);
             return l;
         }
@@ -808,15 +1026,29 @@ namespace Pulp
         {
             var p = NewPage("General", null, out int y);
 
-            // Card 1: Appearance (Theme + Accent swatches + Smooth UI)
-            var cApp = AddCard(p, "Appearance", y, S(202));
-            Lbl(cApp, "Theme", S(48));
-            themePick = new Segmented(s, "Dark", "OLED", "Light") { Location = new Point(S(88), S(40)), Index = (int)Theme.Mode, BackColor = cApp.BackColor };
-            themePick.Picked += i => app.ApplyTheme((ThemeMode)i);
-            cApp.Controls.Add(themePick);
+            // Card 1: Appearance. Theme cards (as in Fizz), accent swatches, UI zoom and Smooth UI, each on its own row;
+            // a row's label and its controls share one centre line, and every row ends 16 px from the card's right edge.
+            var cApp = AddCard(p, "Appearance", y, S(352));
+            int inner = cApp.Width - S(32);
+            Lbl(cApp, "Theme", S(40), Theme.Sub, fSmall, h: S(20));
+            var modes = new[] { ThemeMode.Oled, ThemeMode.Dark, ThemeMode.Light };
+            var names = new[] { "OLED", "Dark", "Light" };
+            themeCards = new ThemeCard[modes.Length];
+            int gap = S(12), tcW = (inner - gap * (modes.Length - 1)) / modes.Length, tcH = S(104);
+            for (int i = 0; i < modes.Length; i++)
+            {
+                // the last card takes any odd pixels, so the row ends exactly on the right inset
+                int x = S(16) + i * (tcW + gap), w = i == modes.Length - 1 ? S(16) + inner - x : tcW;
+                var tc = new ThemeCard(modes[i], names[i], s) { Location = new Point(x, S(64)), Size = new Size(w, tcH), BackColor = cApp.BackColor, Selected = modes[i] == Theme.Mode };
+                tc.Picked += m => app.ApplyTheme(m);
+                themeCards[i] = tc;
+                cApp.Controls.Add(tc);
+            }
 
-            Lbl(cApp, "Accent", S(94));
-            accentPick = new AccentPicker(s) { Location = new Point(S(84), S(86)), Width = cApp.Width - S(100), BackColor = cApp.BackColor };
+            int rowH = S(36), labelW = S(80), ctrlX = S(16) + labelW;
+            int rowAccent = S(64) + tcH + S(14);
+            RowLabel(cApp, "Accent", rowAccent, rowH, labelW);
+            accentPick = new AccentPicker(s) { Location = new Point(ctrlX, rowAccent), Size = new Size(cApp.Width - S(16) - ctrlX, rowH), BackColor = cApp.BackColor };
             accentPick.ColorPicked += c => app.ApplyAccent(c);
             accentPick.CustomClicked += () =>
             {
@@ -828,9 +1060,25 @@ namespace Pulp
             };
             cApp.Controls.Add(accentPick);
 
-            tSmoothUi = AddToggle(cApp, "Smooth UI", S(136), app.S.SmoothUi);
+            int rowZoom = rowAccent + rowH + S(8);
+            RowLabel(cApp, "UI zoom", rowZoom, rowH, labelW);
+            int btn = S(32), by = rowZoom + (rowH - btn) / 2;
+            var zOut = new RoundBtn("\uE738", s) { Location = new Point(ctrlX, by), Size = new Size(btn, btn), BackColor = cApp.BackColor };
+            zOut.Click += (o, e) => SetZoom(Zoom.Step(app.S.Zoom, -1));
+            zoomValue = new CrispLabel { Text = Zoom.Clamp(app.S.Zoom) + "%", Font = fBody, ForeColor = Theme.Text, BackColor = cApp.BackColor, AutoSize = false, TextAlign = ContentAlignment.MiddleCenter, Location = new Point(zOut.Right + S(4), rowZoom), Size = new Size(S(60), rowH) };
+            var zIn = new RoundBtn("\uE710", s) { Location = new Point(zoomValue.Right + S(4), by), Size = new Size(btn, btn), BackColor = cApp.BackColor };
+            zIn.Click += (o, e) => SetZoom(Zoom.Step(app.S.Zoom, 1));
+            var zReset = Btn(cApp, "Reset", zIn.Right + S(12), by, S(80), () => SetZoom(Zoom.Normal));
+            zOut.Enabled = app.S.Zoom > Zoom.Min;
+            zIn.Enabled = app.S.Zoom < Zoom.Max;
+            cApp.Controls.Add(zOut); cApp.Controls.Add(zoomValue); cApp.Controls.Add(zIn);
+            Lbl(cApp, "or Ctrl + mouse wheel", rowZoom + (rowH - S(20)) / 2, Theme.Dim, fSmall, x: (int)Math.Round((zReset.Right + S(12)) / s), h: S(20));
+
+            int rowSmooth = rowZoom + rowH + S(10);
+            tSmoothUi = AddToggle(cApp, "Smooth UI", rowSmooth, app.S.SmoothUi);
             tSmoothUi.Changed += () => app.SetSmoothUi(tSmoothUi.On);
-            Lbl(cApp, "Smooth animations and scrolling. Turn off for lower CPU use.", S(164), Theme.Dim, fSmall, x: 68, h: S(20));
+            Lbl(cApp, "Smooth animations and scrolling. Turn off for lower CPU use.", rowSmooth + S(28), Theme.Dim, fSmall, x: 68, h: S(20));
+            cApp.Height = rowSmooth + S(28) + S(20) + S(16);
             y += cApp.Height + S(12);
 
             // Card 2: Shortcut & startup
@@ -1066,8 +1314,8 @@ namespace Pulp
         {
             var g = e.Graphics;
             Theme.Crisp(g);   // grayscale text, no ClearType fringes
-            g.Clear(Theme.Bg);
-            using (var b = new SolidBrush(Theme.Nav)) g.FillRectangle(b, 0, 0, NavW, H);
+            Theme.Canvas(g, ClientSize, ClientRectangle);   // the family's gradient, lit by the accent
+            if (Theme.P.NavShade.A > 0) using (var b = new SolidBrush(Theme.P.NavShade)) g.FillRectangle(b, 0, 0, NavW, H);   // the menu, a shade deeper
             using (var p = new Pen(Color.FromArgb(Theme.IsLight ? 24 : 20, Theme.IsLight ? 0 : 255, Theme.IsLight ? 0 : 255, Theme.IsLight ? 0 : 255), 1f))
                 g.DrawLine(p, NavW - 1, 0, NavW - 1, H);
             Theme.DrawTopLine(g, W, s);
@@ -1083,13 +1331,17 @@ namespace Pulp
             // Tonic-style white glyph sidebar collapse toggle
             var tr = ToggleRect;
             if (hoverToggle) Surface.FillAccentHover(g, tr, S(8), 1.2f);
-            TextRenderer.DrawText(g, "\uE700", fNavIcon, tr, hoverToggle ? Theme.Text : Theme.Sub, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+            Icons.Glyph(g, "\uE700", fNavIcon, tr, hoverToggle ? Theme.Text : Theme.Sub);
 
             // Spring-gliding active nav pill + left accent bar
             if (!navPillInit) { navPillInit = true; navPillY = NavItem(page).Y; }
             var activeR = new RectangleF(S(8), navPillY, Math.Max(S(36), NavW - S(16)), S(36));
-            Surface.FillCard(g, activeR, S(8), s, selected: true);
-            Theme.Fill(g, new RectangleF(activeR.X + S(2), activeR.Y + S(9), S(3), activeR.Height - S(18)), Theme.Accent, S(1.5f));
+            // the chosen page: glass tinted with the accent, lit along the top, with a glowing accent bar on its left
+            Theme.Fill(g, activeR, Color.FromArgb(Theme.IsLight ? 34 : 40, Theme.Accent), S(8));
+            Theme.Lit(g, activeR, S(8), s);
+            var bar = new RectangleF(activeR.X + S(2), activeR.Y + S(9), S(3), activeR.Height - S(18));
+            Theme.Halo(g, bar, S(1.5f), Theme.Accent, S(3), Theme.IsLight ? 40 : 70);
+            Theme.Fill(g, bar, Theme.Accent, S(1.5f));
 
             for (int i = 0; i < pages.Length; i++)
             {
@@ -1099,13 +1351,13 @@ namespace Pulp
                 if (showLabels)
                 {
                     var iconR = new Rectangle(r.X + S(10), r.Y, S(24), r.Height);
-                    TextRenderer.DrawText(g, pageIcons[i], fNavIcon, iconR, i == page ? Theme.AccentText : Theme.Sub, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+                    Icons.Glyph(g, pageIcons[i], fNavIcon, iconR, i == page ? Theme.AccentText : Theme.Sub);
                     TextRenderer.DrawText(g, pages[i], fNav, new Rectangle(r.X + S(38), r.Y, Math.Max(0, r.Width - S(42)), r.Height), fg,
                         TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
                 }
                 else
                 {
-                    TextRenderer.DrawText(g, pageIcons[i], fNavIcon, r, i == page ? Theme.AccentText : Theme.Sub, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+                    Icons.Glyph(g, pageIcons[i], fNavIcon, r, i == page ? Theme.AccentText : Theme.Sub);
                 }
             }
             if (showLabels)

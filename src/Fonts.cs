@@ -70,8 +70,24 @@ namespace Pulp
         public static FontFamily Family(string name)
         {
             Load();
-            foreach (var f in pfc.Families) if (f.Name == name) return f;
-            return null;
+            foreach (var f in pfc.Families)
+                if (f.Name == name) return Usable(f) ? f : Installed(name) ?? f;
+            return Mono ? Installed(name) : null;
+        }
+
+        // Only off Windows (the tests under Mono): its GDI+ lists memory fonts but can't draw them, and names
+        // Lexend Medium "Lexend", so there the same faces are taken from the installed fonts instead.
+        static readonly bool Mono = Type.GetType("Mono.Runtime") != null;
+        static bool Usable(FontFamily f)
+        {
+            if (!Mono) return true;
+            try { using (var t = new Font(f, 10f, FontStyle.Regular, GraphicsUnit.Pixel)) return t.Height > 0; }
+            catch { return false; }
+        }
+        static FontFamily Installed(string name)
+        {
+            try { var f = new FontFamily(name); return Usable(f) ? f : null; }
+            catch { return null; }
         }
 
         // family + style for a weight (Bold lives in the plain family as its Bold style)

@@ -67,15 +67,11 @@ namespace Pulp
             DrawSpecularRim(g, r, rad, scale, Theme.PopupRimTop, Theme.PopupRimBot);
         }
 
-        // Luminous accent pill / primary button / active toggle derived from Theme.Accent with 1px top highlight.
+        // Luminous accent pill / primary button / active toggle: the family's lit accent gradient (Theme.AccentFill).
         public static void FillAccentPill(Graphics g, RectangleF r, float rad, float scale, bool hovered = false)
         {
             if (r.Width < 1 || r.Height < 1) return;
-            Color baseC = hovered ? Theme.AccentHover : Theme.Accent;
-            Color top = Theme.Mix(baseC, Color.White, 0.14f);
-            Color bot = Theme.Mix(baseC, Color.Black, 0.10f);
-            FillSheen(g, r, rad, top, bot);
-            DrawSpecularRim(g, r, rad, scale, Color.FromArgb(95, 255, 255, 255), Color.FromArgb(20, 0, 0, 0));
+            Theme.AccentFill(g, r, rad, hovered ? 1 : 0);
         }
 
         // Subtle recessed field surface (search bar, text boxes) with optional smooth-fading accent focus ring.

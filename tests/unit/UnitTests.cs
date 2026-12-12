@@ -37,7 +37,8 @@ static class UnitTests
         FilterPanelChecks();
         RestoreButtonChecks();
         MenuCentreChecks();
-        WindowIconChecks();
+        if (Environment.OSVersion.Platform == PlatformID.Win32NT) WindowIconChecks();   // reads the icons back from Windows itself
+        else Console.WriteLine("SKIP  window icon checks (Windows only)");
         try { if (Directory.Exists(appDir)) Directory.Delete(appDir, true); } catch { }
         Console.WriteLine(fails == 0 ? "All tests passed" : fails + " failed");
         return fails == 0 ? 0 : 1;

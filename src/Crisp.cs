@@ -61,7 +61,9 @@ namespace Pulp
         public void ApplyMargins()
         {
             if (IsHandleCreated && HorizontalMargin > 0)
-                Native.SendMessage(Handle, 0x00D3 /* EM_SETMARGINS */, (IntPtr)3, (IntPtr)((HorizontalMargin << 16) | (HorizontalMargin & 0xFFFF)));
+                try { Native.SendMessage(Handle, 0x00D3 /* EM_SETMARGINS */, (IntPtr)3, (IntPtr)((HorizontalMargin << 16) | (HorizontalMargin & 0xFFFF))); }
+                catch (EntryPointNotFoundException) { }   // only off Windows (the render tests under Mono)
+                catch (DllNotFoundException) { }
         }
         protected override void WndProc(ref Message m)
         {
@@ -114,6 +116,9 @@ namespace Pulp
     // a Label that draws its own text in grayscale with bundled Inter
     class CrispLabel : Label
     {
+        public CrispLabel() { SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.ResizeRedraw, true); }
+        // on the page or a card, the label shows the gradient (and the card's glass) behind its text
+        protected override void OnPaintBackground(PaintEventArgs e) { if (!Theme.Backdrop(e.Graphics, this, BackColor, ClientRectangle)) base.OnPaintBackground(e); }
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics;

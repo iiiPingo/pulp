@@ -215,8 +215,8 @@ namespace Pulp
             LayoutSearch();
         }
 
-        // Ctrl + wheel, Ctrl + = / - / 0. Only this window zooms; its size stays the same.
-        void SetZoom(int pct)
+        // Ctrl + wheel, Ctrl + = / - / 0, or the zoom buttons in Settings. This window keeps its size; Settings follows the zoom.
+        public void SetZoom(int pct)
         {
             pct = Zoom.Clamp(pct);
             zoomNoteUntil = DateTime.UtcNow.Ticks + TimeSpan.TicksPerMillisecond * 1500;
@@ -225,6 +225,7 @@ namespace Pulp
             app.S.Zoom = pct;
             Rescale(dpi * pct / 100f);
             try { app.S.Save(); } catch { }
+            app.ZoomChanged();   // the settings window follows the same zoom
         }
 
         // new zoom or DPI: fonts, rows and layout follow, and the same row stays at the top of the list
@@ -718,7 +719,7 @@ namespace Pulp
         void IconButton(Graphics g, string glyph, Rectangle r, string key, Action click, Font f = null, Color? color = null)
         {
             if (hover == key) Theme.Fill(g, r, Theme.CardHover, S(8));
-            TextRenderer.DrawText(g, glyph, f ?? fIcon, r, color ?? (hover == key ? Theme.Text : Theme.Sub), C);
+            Icons.Glyph(g, glyph, f ?? fIcon, r, color ?? (hover == key ? Theme.Text : Theme.Sub));
             AddHit(r, key, click);
         }
 
@@ -726,7 +727,7 @@ namespace Pulp
         {
             var g = e.Graphics;
             Theme.Crisp(g);   // grayscale text, no ClearType fringes
-            g.Clear(Theme.Bg);
+            Theme.Canvas(g, ClientSize, ClientRectangle);   // the page: the family's gradient, lit by the accent
             hits.Clear();
 
             // list
@@ -774,20 +775,16 @@ namespace Pulp
                 }
             }
 
-            // header and footer are painted last, over solid background, so scrolled rows never show through
+            // header and footer are painted last, over the page again, so scrolled rows never show through
             g.ResetClip();
-            using (var bg = new SolidBrush(Theme.Bg))
-            {
-                g.FillRectangle(bg, 0, 0, W, ListTop);
-                g.FillRectangle(bg, 0, Ht - FooterH, W, FooterH);
-            }
+            Theme.Canvas(g, ClientSize, new Rectangle(0, 0, W, ListTop));
+            Theme.Canvas(g, ClientSize, new Rectangle(0, Ht - FooterH, W, FooterH));
             // Soft top fade above footer so scrolling rows glide cleanly behind it
             int fadeH = S(14);
             var fadeR = new Rectangle(0, Ht - FooterH - fadeH, W, fadeH);
             if (fadeR.Height > 0 && rows.Count > 0)
             {
-                using (var br = new LinearGradientBrush(new Point(0, fadeR.Top), new Point(0, fadeR.Bottom), Color.FromArgb(0, Theme.Bg), Theme.Bg))
-                    g.FillRectangle(br, fadeR);
+                Theme.CanvasFade(g, ClientSize, fadeR);
             }
             // Ultra-subtle footer divider
             using (var p = new Pen(Color.FromArgb(Theme.IsLight ? 20 : 18, Theme.IsLight ? 0 : 255, Theme.IsLight ? 0 : 255, Theme.IsLight ? 0 : 255), 1f))
@@ -798,7 +795,7 @@ namespace Pulp
             // search bar: generous capsule corners, recessed depth fill, smooth fading accent focus ring
             var sf = SearchField;
             Surface.FillRecessed(g, sf, S(13), s, searchFocusAlpha);
-            TextRenderer.DrawText(g, Theme.GSearch, fIconSmall, new Rectangle(sf.X + S(10), sf.Y, S(24), sf.Height), search.Focused ? Theme.Text : Theme.Sub, C);
+            Icons.Glyph(g, Theme.GSearch, fIconSmall, new Rectangle(sf.X + S(10), sf.Y, S(24), sf.Height), search.Focused ? Theme.Text : Theme.Sub);
             if (search.TextLength > 0)
             {
                 var cr = SearchClearRect;
@@ -817,7 +814,7 @@ namespace Pulp
                 Surface.FillAccentHover(g, mbDraw, S(11), menuDown ? 1.6f : 1.15f);
                 Surface.DrawSpecularRim(g, mbDraw, S(11), s, Theme.HoverRimTop, Theme.HoverRimBot);
             }
-            TextRenderer.DrawText(g, Theme.GMore, fIcon, Rectangle.Round(mbDraw), hover == "menu" || menuDown ? Theme.Text : Theme.Sub, C);
+            Icons.Glyph(g, Theme.GMore, fIcon, Rectangle.Round(mbDraw), hover == "menu" || menuDown ? Theme.Text : Theme.Sub);
             AddHit(mb, "menu", () => app.ShowMainMenu(PointToScreen(new Point(MenuButton.Right - S(4), MenuButton.Bottom))));
 
             // filter buttons: spring-gliding active accent pill + soft translucent hover pills on inactive tabs
@@ -848,6 +845,7 @@ namespace Pulp
 
                 // Gliding active accent pill
                 var pillR = new RectangleF(filterPillX, filterPillY, Math.Max(4f, filterPillW), Math.Max(4f, filterPillH));
+                Theme.Halo(g, pillR, pillR.Height / 2f, Theme.Accent, S(4), Theme.IsLight ? 40 : 64);
                 Surface.FillAccentPill(g, pillR, pillR.Height / 2f, s);
 
                 // Labels & hit rects
@@ -907,7 +905,11 @@ namespace Pulp
             string rowKey = "row:" + it.Id, actPrefix = "act:" + it.Id + ":";
             bool hov = hover == rowKey || (hover != null && hover.StartsWith(actPrefix, StringComparison.Ordinal));
 
-            if (selected) Surface.FillCard(g, r, S(12), s, selected: true);
+            if (selected)
+            {
+                Theme.Halo(g, r, S(12), Theme.Accent, S(3), Theme.IsLight ? 16 : 22);   // a faint glow of the accent round the chosen row
+                Surface.FillCard(g, r, S(12), s, selected: true);
+            }
             if (selected) Theme.Fill(g, new RectangleF(r.X + S(5), r.Y + S(13), S(3.5f), r.Height - S(26)), Theme.Accent, S(1.75f));
             AddHit(Rectangle.Intersect(r, clip), rowKey, () => app.Use(it, false, false, Target), pt => app.ShowRowMenu(it, PointToScreen(pt)), it);
 
@@ -924,7 +926,7 @@ namespace Pulp
                 // no box behind the icon, just the glyph
                 var ib = new Rectangle(x, r.Y + (r.Height - S(36)) / 2, S(36), S(36));
                 string glyph = it.Kind == Kind.Link ? Theme.GLink : it.Kind == Kind.Files ? Theme.GFolder : Theme.GText;
-                TextRenderer.DrawText(g, glyph, fIconRow, ib, it.Kind == Kind.Link ? Theme.AccentText : Theme.Sub, C);
+                Icons.Glyph(g, glyph, fIconRow, ib, it.Kind == Kind.Link ? Theme.AccentText : Theme.Sub);
                 x = ib.Right + S(16);
             }
 
@@ -950,7 +952,7 @@ namespace Pulp
                     if (hover == key) Surface.FillAccentHover(g, br, S(8), 1.7f);
                     // undo (a cleaned link), a set pin and whatever is under the mouse are in the accent colour
                     Color c = hover == key || a.Item2 == "orig" || (a.Item2 == "pin" && it.Pinned) ? Theme.AccentText : Theme.Sub;
-                    TextRenderer.DrawText(g, a.Item1, fIconSmall, br, c, C);
+                    Icons.Glyph(g, a.Item1, fIconSmall, br, c);
                     AddHit(Rectangle.Intersect(br, clip), key, a.Item3, null, it);
                     bx += bw;
                 }
@@ -958,7 +960,7 @@ namespace Pulp
             }
             else if (it.Pinned)
             {
-                TextRenderer.DrawText(g, Theme.GPinned, fIconSmall, new Rectangle(right - S(22), r.Y, S(22), r.Height), Theme.AccentText, C);
+                Icons.Glyph(g, Theme.GPinned, fIconSmall, new Rectangle(right - S(22), r.Y, S(22), r.Height), Theme.AccentText);
                 right -= S(26);
             }
 
@@ -997,7 +999,7 @@ namespace Pulp
                 Theme.Fill(g, box, Theme.ThumbBg, rad);
                 if (bmp == null)
                 {
-                    TextRenderer.DrawText(g, Theme.GImage, fIcon, box, Theme.Sub, C);
+                    Icons.Glyph(g, Theme.GImage, fIcon, box, Theme.Sub);
                 }
                 else
                 {

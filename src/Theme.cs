@@ -6,7 +6,7 @@ using System.Windows.Forms;
 
 namespace Pulp
 {
-    static class Theme
+    static partial class Theme
     {
         // ---------------------------------------------------------------- palettes: Dark (default), OLED, Light (theme= in settings.ini)
         public static Palette P { get; private set; } = Palette.Dark;
@@ -169,6 +169,12 @@ namespace Pulp
             if (v == from.Bg.ToArgb()) return Bg;
             if (v == from.Card.ToArgb()) return Card;
             if (v == from.CardSoft.ToArgb()) return CardSoft;
+            if (v == from.CardHi.ToArgb()) return CardHi;
+            if (v == from.CardHover.ToArgb()) return CardHover;
+            if (v == from.ChipHover.ToArgb()) return ChipHover;
+            if (v == from.Nav.ToArgb()) return Nav;
+            if (v == from.NavHover.ToArgb()) return NavHover;
+            if (v == from.ThumbBg.ToArgb()) return ThumbBg;
             if (v == from.Text.ToArgb()) return Text;
             if (v == from.Sub.ToArgb()) return Sub;
             if (v == from.Dim.ToArgb()) return Dim;
@@ -186,33 +192,28 @@ namespace Pulp
             foreach (Control k in c.Controls) Recolour(k, from, accentTextBefore);
         }
 
-        // Windows 11 title bar. Dark keeps each window's old look: the history window sets its caption
-        // and border (darkCaption / darkBorder), the settings window leaves them to Windows.
+        // Windows 11 title bar: the caption is the top of the page's gradient, so the bar and the window read as one piece.
+        // DWM only takes solid colours, so the edge is the see-through line laid over the caption colour first.
+        // (The two old arguments are kept so callers don't change; every window now gets the same bar.)
         public static void ApplyTitleBar(IntPtr h, Color? darkCaption = null, Color? darkBorder = null)
         {
             if (h == IntPtr.Zero) return;
             try
             {
-                const int Default = unchecked((int)0xFFFFFFFF);   // DWMWA_COLOR_DEFAULT
                 int dark = IsLight ? 0 : 1;
                 Native.DwmSetWindowAttribute(h, 20, ref dark, 4);              // DWMWA_USE_IMMERSIVE_DARK_MODE
-                int cap, border;
-                switch (Mode)
-                {
-                    case ThemeMode.Oled: cap = 0x000000; border = ColorRef(Hairline); break;   // black caption, #1F1F24 outline
-                    case ThemeMode.Light: cap = 0x00F3F3F3; border = 0x00E0E0E0; break;
-                    default:
-                        cap = darkCaption.HasValue ? ColorRef(darkCaption.Value) : Default;
-                        border = darkBorder.HasValue ? ColorRef(darkBorder.Value) : Default;
-                        break;
-                }
+                int cap = CaptionRef, border = BorderRef;
                 Native.DwmSetWindowAttribute(h, 35, ref cap, 4);               // DWMWA_CAPTION_COLOR
                 Native.DwmSetWindowAttribute(h, 34, ref border, 4);            // DWMWA_BORDER_COLOR
-                int text = IsLight ? 0x001B1B1B : Default;                     // DWMWA_TEXT_COLOR
+                int text = ColorRef(Text);                                     // DWMWA_TEXT_COLOR
                 Native.DwmSetWindowAttribute(h, 36, ref text, 4);
             }
             catch { }
         }
+
+        public static int CaptionRef => ColorRef(P.CanvasTop);
+        public static int BorderRef => ColorRef(Mode == ThemeMode.Oled ? P.Hairline
+            : Palette.Over(P.CanvasTop, IsLight ? Color.FromArgb(30, 0, 0, 0) : Color.FromArgb(26, 255, 255, 255)));
 
         public static int ColorRef(Color c) => c.R | (c.G << 8) | (c.B << 16);
 
@@ -289,7 +290,7 @@ namespace Pulp
         public static void Fill(Graphics g, RectangleF r, Color c, float rad)
         {
             if (r.Width < 1 || r.Height < 1) return;
-            using (var p = Round(r, rad)) using (var b = new SolidBrush(c)) g.FillPath(b, p);
+            using (var p = Round(r, rad)) using (var b = new SolidBrush(Glass(c))) g.FillPath(b, p);
         }
 
         public static void Stroke(Graphics g, RectangleF r, Color c, float rad, float w = 1)
@@ -426,8 +427,12 @@ namespace Pulp
         public void Push(Form f)
         {
             if (!f.IsHandleCreated || f.Icon == null) return;
-            Native.SendMessage(f.Handle, WM_SETICON, (IntPtr)1 /* ICON_BIG */, f.Icon.Handle);
-            Native.SendMessage(f.Handle, WM_SETICON, IntPtr.Zero /* ICON_SMALL */, (small ?? f.Icon).Handle);
+            try
+            {
+                Native.SendMessage(f.Handle, WM_SETICON, (IntPtr)1 /* ICON_BIG */, f.Icon.Handle);
+                Native.SendMessage(f.Handle, WM_SETICON, IntPtr.Zero /* ICON_SMALL */, (small ?? f.Icon).Handle);
+            }
+            catch (EntryPointNotFoundException) { }   // only off Windows (the render tests under Mono)
         }
 
         public void Dispose() { own?.Dispose(); small?.Dispose(); own = small = null; }
@@ -435,7 +440,10 @@ namespace Pulp
 
     enum ThemeMode { Dark, Oled, Light }
 
-    // every colour the UI draws with, per theme (1.5.0 look: deeper Dark, one secondary text colour)
+    // every colour the UI draws with, per theme. The premium look (Refill 2.0's, shared by the family): the page is a deep
+    // gradient lit by the accent (Canvas*, Glow*, Grain); cards, rows and pills are panes of glass over it (G* are
+    // see-through, Theme.Fill draws a stand-in as its glass). Bg, Card, CardHi and the rest stay solid stand-ins, so a
+    // native control's BackColor is a real colour and says which surface it sits on (Theme.Backdrop paints that surface).
     sealed class Palette
     {
         public ThemeMode Mode;
@@ -444,64 +452,101 @@ namespace Pulp
             CardTop, CardBot, CardSoftTop, CardSoftBot, PopupTop, PopupBot,
             RimTop, RimBot, HoverRimTop, HoverRimBot, PopupRimTop, PopupRimBot,
             FieldTop, FieldBot, FieldRimTop, FieldRimBot, HoverPill, CheckerA, CheckerB;
+        // the gradient: top and bottom of the page, how strongly the accent glows in the top right corner (A) and its partner
+        // colour in the bottom left (B), the settings menu's shade, the lit edge of raised surfaces and the sunken well
+        public Color CanvasTop, CanvasBottom, NavShade, EdgeTop, EdgeBottom, Well;
+        public int GlowA, GlowB, Grain;
+        // see-through fills for the surface stand-ins
+        public Color GCard, GCardSoft, GCardHi, GCardHover, GChipHover, GNavHover;
 
+        static Color G(int v) => Color.FromArgb(v, v, v);
         static Color H(int rgb) => Color.FromArgb(255, (rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255);
+        static Color W(int a) => Color.FromArgb(a, 255, 255, 255);
+        static Color K(int a) => Color.FromArgb(a, 0, 0, 0);
+        static Color A(int a, int rgb) => Color.FromArgb(a, (rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255);
+
+        // a see-through colour laid over a solid one
+        public static Color Over(Color under, Color over)
+        {
+            float a = over.A / 255f;
+            return Color.FromArgb(255, (int)Math.Round(under.R + (over.R - under.R) * a), (int)Math.Round(under.G + (over.G - under.G) * a), (int)Math.Round(under.B + (over.B - under.B) * a));
+        }
+
+        // the solid stand-ins follow from the glass (each a different value, so a colour always says which surface it is)
+        Palette Done()
+        {
+            Bg = Color.FromArgb((int)(CanvasTop.R + (CanvasBottom.R - CanvasTop.R) * 0.45f), (int)(CanvasTop.G + (CanvasBottom.G - CanvasTop.G) * 0.45f), (int)(CanvasTop.B + (CanvasBottom.B - CanvasTop.B) * 0.45f));
+            var used = new HashSet<int> { Bg.ToArgb(), Field.ToArgb(), FieldReadOnly.ToArgb(), ThumbBg.ToArgb() };
+            Color Key(Color glass)
+            {
+                var c = Over(Bg, glass);
+                while (!used.Add(c.ToArgb())) c = Color.FromArgb(255, c.R < 255 ? c.R + 1 : c.R - 1, c.G, c.B);
+                return c;
+            }
+            Nav = Key(NavShade.A == 0 ? W(1) : NavShade);
+            Card = Key(GCard); CardSoft = Key(GCardSoft); CardHi = Key(GCardHi); CardHover = Key(GCardHover);
+            ChipHover = Key(GChipHover); NavHover = Key(GNavHover);
+            return this;
+        }
 
         public static readonly Palette Dark = new Palette
         {
             Mode = ThemeMode.Dark,
-            Bg = H(0x181818), Nav = H(0x141414), NavHover = H(0x1E1E1E), Card = H(0x282828), CardSoft = H(0x202020), CardHi = H(0x323232), CardHover = H(0x383838),
-            ChipHover = H(0x262626), Field = H(0x262626), FieldReadOnly = H(0x1F1F1F), ThumbBg = H(0x0E0E0E),
-            Border = H(0x3A3A3A), FocusEdge = H(0x4A4A4A), Hairline = Color.Empty, ScrollThumb = H(0x3C3C3C),
-            Text = H(0xE6E6E6), Sub = H(0xA8A8A8), Dim = H(0xA8A8A8), Red = Color.FromArgb(240, 96, 96), DangerText = Color.FromArgb(255, 140, 140),
-            MenuBack = H(0x232323), MenuHi = H(0x343434), MenuSep = H(0x3A3A3A),
-            CardTop = H(0x2D2D2D), CardBot = H(0x242424), CardSoftTop = H(0x242424), CardSoftBot = H(0x1E1E1E),
-            PopupTop = Color.FromArgb(246, 39, 39, 41), PopupBot = Color.FromArgb(246, 28, 28, 30),
-            RimTop = Color.FromArgb(30, 255, 255, 255), RimBot = Color.FromArgb(8, 255, 255, 255),
-            HoverRimTop = Color.FromArgb(18, 255, 255, 255), HoverRimBot = Color.FromArgb(4, 255, 255, 255),
-            PopupRimTop = Color.FromArgb(48, 255, 255, 255), PopupRimBot = Color.FromArgb(14, 255, 255, 255),
-            FieldTop = H(0x222222), FieldBot = H(0x282828), FieldRimTop = Color.FromArgb(16, 255, 255, 255), FieldRimBot = Color.FromArgb(26, 255, 255, 255),
-            HoverPill = Color.FromArgb(22, 255, 255, 255),
-            CheckerA = H(0x1A1A1A), CheckerB = H(0x242424),
-        };
+            CanvasTop = H(0x1E1C27), CanvasBottom = H(0x0E0D13), GlowA = 44, GlowB = 30, Grain = 5,
+            NavShade = K(92), EdgeTop = W(34), EdgeBottom = W(7), Well = K(70),
+            GCard = W(13), GCardSoft = W(7), GCardHi = W(21), GCardHover = W(23), GChipHover = W(14), GNavHover = W(10),
+            Field = H(0x121118), FieldReadOnly = H(0x17161E), ThumbBg = H(0x0B0A10),
+            Border = H(0x34323F), FocusEdge = H(0x4A4858), Hairline = Color.Empty, ScrollThumb = H(0x3E3C4A),
+            Text = H(0xF5F4F8), Sub = H(0xC6C4D0), Dim = H(0xBAB8C4), Red = Color.FromArgb(255, 160, 156), DangerText = Color.FromArgb(255, 160, 156),
+            MenuBack = H(0x1F1E27), MenuHi = H(0x2D2C36), MenuSep = H(0x302F3A),
+            CardTop = W(16), CardBot = W(9), CardSoftTop = W(9), CardSoftBot = W(5),
+            PopupTop = A(248, 0x24222E), PopupBot = A(248, 0x17161E),
+            RimTop = W(34), RimBot = W(7), HoverRimTop = W(20), HoverRimBot = W(4),
+            PopupRimTop = W(48), PopupRimBot = W(12),
+            FieldTop = H(0x100F16), FieldBot = H(0x14131A), FieldRimTop = K(60), FieldRimBot = W(26),
+            HoverPill = W(18),
+            CheckerA = H(0x16151C), CheckerB = H(0x201F27),
+        }.Done();
 
-        // Discord Onyx style (same as Minibar): pure black canvas, near-black raised surfaces, #1F1F24 hairlines
+        // OLED: still pure black, with a faint glow of the accent and near-black glass
         public static readonly Palette Oled = new Palette
         {
             Mode = ThemeMode.Oled,
-            Bg = H(0x000000), Nav = H(0x000000), NavHover = H(0x0D0D10), Card = H(0x131316), CardSoft = H(0x0B0B0D), CardHi = H(0x1A1A1E), CardHover = H(0x222228),
-            ChipHover = H(0x131316), Field = H(0x131316), FieldReadOnly = H(0x0D0D10), ThumbBg = H(0x0D0D10),
+            CanvasTop = H(0x000000), CanvasBottom = H(0x000000), GlowA = 26, GlowB = 16, Grain = 0,
+            NavShade = K(0), EdgeTop = W(30), EdgeBottom = W(9), Well = W(6),
+            GCard = W(10), GCardSoft = W(6), GCardHi = W(16), GCardHover = W(20), GChipHover = W(12), GNavHover = W(9),
+            Field = H(0x0B0B0E), FieldReadOnly = H(0x08080A), ThumbBg = H(0x0D0D10),
             Border = H(0x26262C), FocusEdge = H(0x3A3A42), Hairline = H(0x1F1F24), ScrollThumb = H(0x2C2C33),
-            Text = H(0xE6E6E6), Sub = H(0xA8A8A8), Dim = H(0xA8A8A8), Red = Color.FromArgb(240, 96, 96), DangerText = Color.FromArgb(255, 140, 140),
-            MenuBack = H(0x0D0D10), MenuHi = H(0x1C1C21), MenuSep = H(0x1F1F24),
-            CardTop = H(0x17171B), CardBot = H(0x101013), CardSoftTop = H(0x101013), CardSoftBot = H(0x09090B),
-            PopupTop = Color.FromArgb(248, 20, 20, 24), PopupBot = Color.FromArgb(248, 11, 11, 14),
-            RimTop = Color.FromArgb(36, 255, 255, 255), RimBot = Color.FromArgb(12, 255, 255, 255),
-            HoverRimTop = Color.FromArgb(22, 255, 255, 255), HoverRimBot = Color.FromArgb(8, 255, 255, 255),
-            PopupRimTop = Color.FromArgb(54, 255, 255, 255), PopupRimBot = Color.FromArgb(18, 255, 255, 255),
-            FieldTop = H(0x101013), FieldBot = H(0x151519), FieldRimTop = Color.FromArgb(22, 255, 255, 255), FieldRimBot = Color.FromArgb(32, 255, 255, 255),
-            HoverPill = Color.FromArgb(24, 255, 255, 255),
+            Text = G(242), Sub = G(178), Dim = G(160), Red = Color.FromArgb(255, 112, 112), DangerText = Color.FromArgb(255, 140, 140),
+            MenuBack = H(0x0E0E12), MenuHi = H(0x1D1D23), MenuSep = H(0x24242B),
+            CardTop = W(13), CardBot = W(7), CardSoftTop = W(7), CardSoftBot = W(4),
+            PopupTop = A(250, 0x141418), PopupBot = A(250, 0x0B0B0E),
+            RimTop = W(30), RimBot = W(9), HoverRimTop = W(20), HoverRimBot = W(6),
+            PopupRimTop = W(50), PopupRimBot = W(16),
+            FieldTop = H(0x09090C), FieldBot = H(0x0D0D10), FieldRimTop = W(16), FieldRimBot = W(30),
+            HoverPill = W(20),
             CheckerA = H(0x0E0E11), CheckerB = H(0x18181D),
-        };
+        }.Done();
 
-        // Windows 11 Fluent light (same as Minibar): #F3F3F3 canvas, white raised surfaces, #E0E0E0 hairlines
+        // Light: a soft white lit by the accent, frosted white cards
         public static readonly Palette Light = new Palette
         {
             Mode = ThemeMode.Light,
-            Bg = H(0xF3F3F3), Nav = H(0xEDEDED), NavHover = H(0xE4E4E4), Card = H(0xFFFFFF), CardSoft = H(0xF9F9F9), CardHi = H(0xF9F9F9), CardHover = H(0xEDEDED),
-            ChipHover = H(0xE6E6E6), Field = H(0xFFFFFF), FieldReadOnly = H(0xF9F9F9), ThumbBg = H(0xE4E4E4),
-            Border = H(0xD6D6D6), FocusEdge = H(0xA0A0A0), Hairline = H(0xE0E0E0), ScrollThumb = H(0xC0C0C0),
-            Text = H(0x1B1B1B), Sub = H(0x4A4A4A), Dim = H(0x4A4A4A), Red = H(0xC42B1C), DangerText = H(0xC42B1C),
-            MenuBack = H(0xFFFFFF), MenuHi = H(0xEDEDED), MenuSep = H(0xE0E0E0),
-            CardTop = H(0xFFFFFF), CardBot = H(0xF8F8F8), CardSoftTop = H(0xFAFAFA), CardSoftBot = H(0xF4F4F4),
-            PopupTop = Color.FromArgb(250, 255, 255, 255), PopupBot = Color.FromArgb(250, 246, 246, 248),
-            RimTop = Color.FromArgb(26, 0, 0, 0), RimBot = Color.FromArgb(34, 0, 0, 0),
-            HoverRimTop = Color.FromArgb(20, 0, 0, 0), HoverRimBot = Color.FromArgb(24, 0, 0, 0),
-            PopupRimTop = Color.FromArgb(34, 0, 0, 0), PopupRimBot = Color.FromArgb(46, 0, 0, 0),
-            FieldTop = H(0xFCFCFC), FieldBot = H(0xFFFFFF), FieldRimTop = Color.FromArgb(36, 0, 0, 0), FieldRimBot = Color.FromArgb(24, 0, 0, 0),
-            HoverPill = Color.FromArgb(16, 0, 0, 0),
-            CheckerA = H(0xE6E6E6), CheckerB = H(0xF5F5F5),
-        };
+            CanvasTop = H(0xF8F7FC), CanvasBottom = H(0xE9E7F0), GlowA = 62, GlowB = 40, Grain = 4,
+            NavShade = W(120), EdgeTop = W(255), EdgeBottom = K(26), Well = K(10),
+            GCard = W(208), GCardSoft = W(140), GCardHi = W(240), GCardHover = W(170), GChipHover = W(170), GNavHover = W(150),
+            Field = H(0xFFFFFF), FieldReadOnly = H(0xF7F6FA), ThumbBg = H(0xE4E3EA),
+            Border = H(0xD6D5DD), FocusEdge = H(0xA0A0A8), Hairline = H(0xE0DFE6), ScrollThumb = H(0xBDBCC6),
+            Text = H(0x18181D), Sub = H(0x4A4954), Dim = H(0x5A5964), Red = H(0xB3261E), DangerText = H(0xB3261E),
+            MenuBack = H(0xFFFFFF), MenuHi = H(0xEFEEF4), MenuSep = H(0xE3E2E9),
+            CardTop = W(225), CardBot = W(196), CardSoftTop = W(160), CardSoftBot = W(128),
+            PopupTop = A(252, 0xFFFFFF), PopupBot = A(252, 0xF6F5FA),
+            RimTop = W(255), RimBot = K(26), HoverRimTop = W(220), HoverRimBot = K(18),
+            PopupRimTop = K(30), PopupRimBot = K(44),
+            FieldTop = H(0xFCFCFD), FieldBot = H(0xFFFFFF), FieldRimTop = K(40), FieldRimBot = W(160),
+            HoverPill = K(14),
+            CheckerA = H(0xE6E5EB), CheckerB = H(0xF5F4F8),
+        }.Done();
 
         public static Palette For(ThemeMode m) => m == ThemeMode.Oled ? Oled : m == ThemeMode.Light ? Light : Dark;
     }
