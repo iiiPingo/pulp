@@ -1,7 +1,14 @@
-Pulp 1.7.2
+Pulp 1.8.0
 Clipboard history and link cleaner for Windows.
 
 Run Pulp.exe. Ctrl+Alt+V opens it.
+
+New in 1.8.0:
+- New premium look: a dark gradient background, glass cards, a soft accent glow and sharp drawn icons.
+- Theme preview cards and an accent colour row in Settings, plus a colour window.
+- Zoom from 80 to 150 percent with buttons or Ctrl and the mouse wheel.
+- Focus outlines show only when you use the keyboard.
+- Pulp follows Minibar's Apply theme to all apps.
 
 New in 1.7.2:
 - Fixed: a filter could leave the old list on screen under the new filter (for example text under Images). The list now always matches the filter, and a failed load says so
