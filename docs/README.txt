@@ -1,7 +1,14 @@
-Pulp 1.8.0
+Pulp 1.9.0
 Clipboard history and link cleaner for Windows.
 
 Run Pulp.exe. Ctrl+Alt+V opens it.
+
+New in 1.9.0:
+- Hide text: click the Eye icon on any text or link clip (or right-click it) to mask it with dots until you click Unhide. Temporarily revealed clips re-mask automatically when Pulp hides, minimizes or closes, and search never leaks hidden text.
+- Larger, clearer row icons with wider spacing and red delete hover highlight.
+- Hex colour clips (#RGB or #RRGGBB) now show a small colour swatch beside the text.
+- Right-click any image row for Save image as..., and right-click video links for Send to Pour (shown only when Pour is installed).
+- Fixed and hardened startup, tray icon restore (no more off-screen or minimized taskbar-only state after monitor or DPI changes), and floating hover image previews above Keep on top.
 
 New in 1.8.0:
 - New premium look: a dark gradient background, glass cards, a soft accent glow and sharp drawn icons.
