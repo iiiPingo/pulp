@@ -1,0 +1,48 @@
+name: tests
+on:
+  push:
+    branches: ['**']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        id: build
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force test-logs | Out-Null
+          dotnet build src -c Release 2>&1 | Tee-Object -Append test-logs/build.log
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          dotnet build tests/unit -c Release 2>&1 | Tee-Object -Append test-logs/build.log
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          dotnet build tests/render -c Release 2>&1 | Tee-Object -Append test-logs/build.log
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Unit tests
+        id: t_unit
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          & ./tests/unit/bin/Release/net48/PulpTests.exe  2>&1 | Tee-Object test-logs/unit.log
+          exit $LASTEXITCODE
+      - name: Render checks
+        id: t_render
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          $p = Start-Process ./tests/render/bin/Release/net48/PulpRender.exe -ArgumentList 'test-logs/render' -Wait -PassThru -RedirectStandardOutput test-logs/render.log -RedirectStandardError test-logs/render.log.err
+          Get-Content test-logs/render.log
+          exit $p.ExitCode
+      - name: Upload test logs
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-logs
+          path: test-logs/
+          if-no-files-found: warn
