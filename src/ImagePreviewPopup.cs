@@ -63,6 +63,29 @@ namespace Pulp
             y = Math.Max(workArea.Top, Math.Min(y, maxY));
             return new Point(x, y);
         }
+
+        // Pure row-card rectangle math accounting for scroll offset, DPI, Zoom, and row card padding (unit-tested).
+        public static Rectangle RowCardRect(int listTop, int rowTop, int scrollY, int clientW, int rowH, float uiScale)
+        {
+            int padX = (int)Math.Round(10 * uiScale);
+            int padY = (int)Math.Round(2 * uiScale);
+            return new Rectangle(padX, listTop + rowTop - scrollY + padY, Math.Max(0, clientW - padX * 2), Math.Max(0, rowH - padY * 2));
+        }
+
+        // Pure hover hit-test for row index given client mouse point, list viewport, row tops/heights, scrollY, and scale.
+        public static int HitTestRowIndex(Point clientPt, Rectangle listRect, IReadOnlyList<int> rowTops, IReadOnlyList<int> rowHeights, int scrollY, float uiScale)
+        {
+            if (rowTops == null || rowHeights == null || !listRect.Contains(clientPt)) return -1;
+            int n = Math.Min(rowTops.Count, rowHeights.Count);
+            for (int i = 0; i < n; i++)
+            {
+                var card = RowCardRect(listRect.Y, rowTops[i], scrollY, listRect.Width, rowHeights[i], uiScale);
+                if (card.Bottom < listRect.Top) continue;
+                if (card.Top > listRect.Bottom) break;
+                if (Rectangle.Intersect(card, listRect).Contains(clientPt)) return i;
+            }
+            return -1;
+        }
     }
 
     // 32-bit premultiplied alpha layered floating image hover preview window.
@@ -124,7 +147,11 @@ namespace Pulp
             dwellTimer.Tick += (o, e) =>
             {
                 dwellTimer.Stop();
-                if (pendingItem != null) ShowForItem(pendingItem, pendingRowRect, pendingOwnerRect, pendingScale, immediateSwitch: false);
+                try
+                {
+                    if (pendingItem != null) ShowForItem(pendingItem, pendingRowRect, pendingOwnerRect, pendingScale, immediateSwitch: false);
+                }
+                catch (Exception ex) { Log.Crash(ex); }
             };
         }
 
@@ -213,7 +240,12 @@ namespace Pulp
             currentBmp = null;
             prevBmp = null;
             showAlpha = 0f;
-            if (Visible) Hide();
+            try
+            {
+                if (IsHandleCreated) ShowWindow(Handle, Native.SW_HIDE);
+                if (Visible) Hide();
+            }
+            catch { }
         }
 
         void CancelLoad()
@@ -262,8 +294,11 @@ namespace Pulp
                 StartAsyncLoad(it, imgSz, cacheKey);
             }
 
-            if (!isShowing || !Visible)
+            bool currentlyVisible = isShowing && IsHandleCreated && Native.IsWindowVisible(Handle);
+            if (!currentlyVisible)
             {
+                // Cancel any lingering fade-out animation (and its FinishHide completion) before starting a fresh reveal
+                Motion.CancelOwner(this);
                 isShowing = true;
                 curX = targetX; curY = targetY; curW = winW; curH = winH;
                 Motion.Snap(this, "x", curX);
@@ -273,10 +308,10 @@ namespace Pulp
 
                 if (Motion.EffectiveEnabled)
                 {
-                    showAlpha = 0f;
+                    showAlpha = 0.01f;
                     animScale = 0.94f;
                     glideOffsetX = placedRight ? -S(8) : S(8);
-                    Motion.Snap(this, "alpha", 0f);
+                    Motion.Snap(this, "alpha", showAlpha);
                     Motion.Snap(this, "scale", 0.94f);
                     Motion.Snap(this, "glide", glideOffsetX);
                     Motion.To(this, "alpha", 1f, 180.0, v => { showAlpha = v; RenderLayered(); });
@@ -293,10 +328,15 @@ namespace Pulp
                 if (!IsHandleCreated) CreateHandle();
                 RenderLayered();
                 ShowWindow(Handle, SW_SHOWNOACTIVATE);
+                // Ensure popup sits above MainForm even when Keep on top is ON, without stealing focus
+                Native.SetWindowPos(Handle, Native.HWND_TOPMOST, 0, 0, 0, 0,
+                    Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE | Native.SWP_SHOWWINDOW);
             }
             else
             {
-                // Already visible: spring-glide position & size, cross-fade image
+                // Already visible: spring-glide position & size, cross-fade image, keep above Keep-on-top owner
+                Native.SetWindowPos(Handle, Native.HWND_TOPMOST, 0, 0, 0, 0,
+                    Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE);
                 Motion.To(this, "alpha", 1f, 120.0, v => { showAlpha = v; RenderLayered(); });
                 Motion.To(this, "scale", 1f, 120.0, v => { animScale = v; RenderLayered(); });
                 Motion.To(this, "glide", 0f, 120.0, v => { glideOffsetX = v; RenderLayered(); });
@@ -316,6 +356,8 @@ namespace Pulp
         void StartAsyncLoad(Item it, Size imgSz, string cacheKey)
         {
             CancelLoad();
+            var st = store;
+            if (st == null || it == null || string.IsNullOrEmpty(it.Img)) return;
             var cts = new CancellationTokenSource();
             loadCts = cts;
             var token = cts.Token;
@@ -326,8 +368,8 @@ namespace Pulp
             Task.Run(() =>
             {
                 if (token.IsCancellationRequested) return null;
-                string path = store.ImagePath(imgName);
-                if (!File.Exists(path)) return null;
+                string path = st.ResolveImagePath(imgName);
+                if (string.IsNullOrEmpty(path) || !File.Exists(path)) return null;
                 using (var full = ImageTools.Load(path))
                 {
                     if (token.IsCancellationRequested) return null;

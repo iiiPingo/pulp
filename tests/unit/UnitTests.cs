@@ -37,6 +37,7 @@ static class UnitTests
         FilterPanelChecks();
         RestoreButtonChecks();
         MenuCentreChecks();
+        HardeningChecks();
         if (Environment.OSVersion.Platform == PlatformID.Win32NT) WindowIconChecks();   // reads the icons back from Windows itself
         else Console.WriteLine("SKIP  window icon checks (Windows only)");
         try { if (Directory.Exists(appDir)) Directory.Delete(appDir, true); } catch { }
@@ -1416,5 +1417,114 @@ static class UnitTests
             .Where(x => !(x.File == "Theme.cs" && (x.Line.Contains("DefaultAccent =") || x.Line.Contains("SliceLogoA =") || x.Line.Contains("SliceLogoB ="))))
             .Select(x => x.File + ":" + x.No).ToList();
         Check(left.Count == 0, "no hardcoded orange left in the code" + (left.Count > 0 ? " (" + string.Join(", ", left) + ")" : ""));
+    }
+
+    // ------------------------------------------------------------ Commit 1: window bounds, tray restore, icon safety, preview path & hit-test
+    static void HardeningChecks()
+    {
+        // 1. Rejecting/clamping -32000 and off-screen saved window rects across multi-monitor layouts
+        Check(!WindowBounds.IsValidSaved(new Rectangle(-32000, -32000, 160, 28)), "WindowBounds rejects parked -32000 minimized rect");
+        Check(!WindowBounds.IsValidSaved(new Rectangle(-32000, -32000, 500, 680)), "WindowBounds rejects -32000 even with normal size");
+        Check(!WindowBounds.IsValidSaved(new Rectangle(100, 100, 50, 50)), "WindowBounds rejects degenerate tiny rect");
+        Check(WindowBounds.IsValidSaved(new Rectangle(-1400, 100, 500, 680)), "WindowBounds accepts valid negative left-monitor rect");
+
+        var primary = new Rectangle(0, 0, 1920, 1040);
+        var leftMon = new Rectangle(-1920, 0, 1920, 1040);
+        var screens2 = new[] { primary, leftMon };
+        var screens1 = new[] { primary };
+
+        var onLeft = new Rectangle(-1200, 120, 500, 680);
+        Check(WindowBounds.EnsureVisible(onLeft, screens2, primary, new Size(500, 680)) == onLeft, "EnsureVisible keeps valid left-monitor position when monitor is attached");
+
+        var unplugged = WindowBounds.EnsureVisible(onLeft, screens1, primary, new Size(500, 680));
+        Check(primary.Contains(unplugged) && unplugged.Width == 500 && unplugged.Height == 680, "EnsureVisible re-centers onto primary when secondary monitor is unplugged");
+
+        var parked = WindowBounds.EnsureVisible(new Rectangle(-32000, -32000, 500, 680), screens1, primary, new Size(500, 680));
+        Check(primary.Contains(parked) && parked.X >= 0 && parked.Y >= 0, "EnsureVisible recovers parked -32000 rect onto primary");
+
+        var huge = WindowBounds.EnsureVisible(new Rectangle(5000, 5000, 2400, 1500), screens1, primary, new Size(500, 680));
+        Check(huge.Width <= primary.Width && huge.Height <= primary.Height && primary.Contains(huge), "EnsureVisible clamps oversized off-screen rect to monitor working area");
+
+        // 2. Tray-restore opacity reset & icon clone/disposal safety across accent switches
+        Motion.Headless = true;
+        var accentBefore = Theme.Accent;
+        try
+        {
+            WithWindows("hardening-tray", (app, panel) =>
+            {
+                panel.Opacity = 0.0;
+                panel.ShowWindow();
+                Check(Math.Abs(panel.Opacity - 1.0) < 0.001, "ShowWindow restores Opacity to 1.0");
+                panel.HidePanel();
+                Check(!panel.Visible, "HidePanel hides cleanly");
+
+                // Icon clone/disposal safety: original icon stays alive across rapid accent switches and WindowIcon.Dispose()
+                using (var orig = (Icon)app.AppIcon.Clone())
+                {
+                    using (var form = new System.Windows.Forms.Form())
+                    using (var wi = new WindowIcon())
+                    {
+                        foreach (var c in new[] { Theme.Presets[2], Theme.DefaultAccent, Theme.Presets[5], Theme.DefaultAccent })
+                        {
+                            Theme.SetAccent(c);
+                            wi.Apply(form, orig);
+                        }
+                        wi.Apply(form, null);
+                    }
+                    using (var bmp = orig.ToBitmap())
+                        Check(bmp.Width > 0, "WindowIcon never disposes caller's original Icon across accent switches");
+                }
+            });
+        }
+        finally
+        {
+            Theme.SetAccent(accentBefore);
+            Motion.Headless = false;
+        }
+
+        // 3. ImagePreviewPopup path resolution (new 1.7 Clipboard Images, legacy relative, absolute, legacy sibling, thumb fallback)
+        string tmp = Path.Combine(Path.GetTempPath(), "PulpTests-imgpath-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            string root = Path.Combine(tmp, "Pulp Data");
+            DataDir.EnsureLayout(root);
+            string imgDir = DataDir.ImagesDir(root);
+            string thumbDir = DataDir.ThumbsDir(root);
+            string legacyDir = Path.Combine(root, "images");
+            Directory.CreateDirectory(legacyDir);
+
+            string newFile = Path.Combine(imgDir, "aaa.png"); File.WriteAllBytes(newFile, new byte[] { 1 });
+            string legFile = Path.Combine(legacyDir, "bbb.png"); File.WriteAllBytes(legFile, new byte[] { 2 });
+            string thmFile = Path.Combine(thumbDir, "ccc.png"); File.WriteAllBytes(thmFile, new byte[] { 3 });
+            string absFile = Path.Combine(tmp, "external.png"); File.WriteAllBytes(absFile, new byte[] { 4 });
+
+            Check(Store.ResolveImagePath(root, imgDir, thumbDir, "aaa.png") == newFile, "ResolveImagePath: finds 1.7 Clipboard Images file");
+            Check(Store.ResolveImagePath(root, imgDir, thumbDir, @"images\aaa.png") == newFile, "ResolveImagePath: strips legacy relative prefix to find file in Clipboard Images");
+            Check(Store.ResolveImagePath(root, imgDir, thumbDir, "bbb.png") == legFile, "ResolveImagePath: falls back to legacy images\\ folder");
+            Check(Store.ResolveImagePath(root, imgDir, thumbDir, "ccc.png") == thmFile, "ResolveImagePath: falls back to Thumbnails\\ when full image missing");
+            Check(Store.ResolveImagePath(root, imgDir, thumbDir, absFile) == absFile, "ResolveImagePath: resolves absolute legacy path");
+        }
+        finally { try { Directory.Delete(tmp, true); } catch { } }
+
+        // 4. Hover hit-test math across scroll offsets, DPI, and Zoom 80-150%
+        foreach (float scale in new[] { 0.8f, 1.0f, 1.25f, 1.5f, 2.25f })
+        {
+            int listTop = (int)Math.Round(112 * scale);
+            int clientW = (int)Math.Round(500 * scale);
+            int listH = (int)Math.Round(500 * scale);
+            int hText = (int)Math.Round(80 * scale);
+            int hImg = (int)Math.Round(104 * scale);
+            var listRect = new Rectangle(0, listTop, clientW, listH);
+            var heights = new[] { hText, hImg, hText, hImg };
+            var tops = new[] { 0, hText, hText + hImg, hText * 2 + hImg };
+            int scrollY = hText / 2;
+
+            var img1Card = ImagePreviewLayout.RowCardRect(listTop, tops[1], scrollY, clientW, hImg, scale);
+            var ptOnImg1 = new Point(img1Card.X + img1Card.Width / 2, img1Card.Y + img1Card.Height / 2);
+            Check(ImagePreviewLayout.HitTestRowIndex(ptOnImg1, listRect, tops, heights, scrollY, scale) == 1,
+                "HitTestRowIndex finds scrolled image row at scale " + scale.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture));
+            Check(ImagePreviewLayout.HitTestRowIndex(new Point(clientW / 2, listTop - 4), listRect, tops, heights, scrollY, scale) == -1,
+                "HitTestRowIndex ignores points above listTop at scale " + scale.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture));
+        }
     }
 }

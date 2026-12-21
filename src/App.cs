@@ -231,13 +231,13 @@ namespace Pulp
             menu.Closed += (o, e) => ReleasePanel();
 
             tray = new NotifyIcon { Text = "Pulp", Visible = true, ContextMenuStrip = menu, Icon = TrayArt.Render(S.Paused) };
-            tray.MouseClick += (o, e) => { if (e.Button == MouseButtons.Left) TogglePanelFromTray(); };
-            tray.BalloonTipClicked += (o, e) => { var a = balloonAction; balloonAction = null; a?.Invoke(); };
+            tray.MouseClick += (o, e) => { try { if (e.Button == MouseButtons.Left) TogglePanelFromTray(); } catch (Exception ex) { Log.Crash(ex); } };
+            tray.BalloonTipClicked += (o, e) => { try { var a = balloonAction; balloonAction = null; a?.Invoke(); } catch (Exception ex) { Log.Crash(ex); } };
             tray.BalloonTipClosed += (o, e) => balloonAction = null;
             UpdateTray();
 
             captureTimer = new System.Windows.Forms.Timer { Interval = 60 };
-            captureTimer.Tick += (o, e) => CaptureTick();
+            captureTimer.Tick += (o, e) => { try { CaptureTick(); } catch (Exception ex) { Log.Crash(ex); } };
 
             msg = new MsgWindow(this);
             lastSeq = Native.GetClipboardSequenceNumber();   // don't re-record what was already there at startup
@@ -305,9 +305,15 @@ namespace Pulp
         // ------------------------------------------------------------ tray
         void UpdateTray()
         {
-            var old = tray.Icon;
-            tray.Icon = TrayArt.Render(S.Paused);
-            if (old != null && old != tray.Icon) old.Dispose();
+            Icon next = null;
+            try { next = TrayArt.Render(S.Paused); }
+            catch (Exception ex) { Log.Crash(ex); }
+            if (next != null)
+            {
+                var old = tray.Icon;
+                tray.Icon = next;
+                if (old != null && !ReferenceEquals(old, next)) try { old.Dispose(); } catch { }
+            }
             tray.Text = S.Paused ? "Pulp · paused" : "Pulp · " + S.Hotkey;
         }
 
@@ -320,7 +326,8 @@ namespace Pulp
         void TogglePanelFromTray()
         {
             // clicking the tray takes focus first, so "was it just active?" decides between hide and show
-            if (Panel.Visible && Panel.WindowState != FormWindowState.Minimized && Panel.RecentlyActive) { Panel.HidePanel(true); return; }
+            bool iconic = Panel.IsHandleCreated && Native.IsIconic(Panel.Handle);
+            if (Panel.Visible && Panel.WindowState != FormWindowState.Minimized && !iconic && Panel.RecentlyActive) { Panel.HidePanel(true); return; }
             Panel.ShowWindow();
         }
 
@@ -491,9 +498,9 @@ namespace Pulp
                     if (plain) p.Text = string.Join("\r\n", paths); else p.Files = paths;
                     break;
                 case Kind.Image:
-                    string path = Store.ImagePath(f.Img);
+                    string path = Store.ResolveImagePath(f.Img);
                     if (plain && !string.IsNullOrWhiteSpace(f.Text)) { p.Text = f.Text; break; } // OCR text, once stage 3 is in
-                    if (!File.Exists(path)) return null;
+                    if (string.IsNullOrEmpty(path) || !File.Exists(path)) return null;
                     p.Png = File.ReadAllBytes(path);
                     using (var b = ImageTools.Load(path)) p.Dib = ImageTools.ToDib(b);
                     break;
@@ -593,8 +600,8 @@ namespace Pulp
             {
                 case Kind.Image:
                     {
-                        string src = Store.ImagePath(f.Img);
-                        if (!File.Exists(src)) return null;
+                        string src = Store.ResolveImagePath(f.Img);
+                        if (string.IsNullOrEmpty(src) || !File.Exists(src)) return null;
                         Directory.CreateDirectory(TempDir);
                         string dst = Path.Combine(TempDir, NiceName(it));
                         if (!File.Exists(dst)) File.Copy(src, dst, true);
@@ -619,8 +626,8 @@ namespace Pulp
         {
             var f = Store.Get(it.Id);
             if (f == null || f.Kind != Kind.Image) return;
-            string src = Store.ImagePath(f.Img);
-            if (!File.Exists(src)) return;
+            string src = Store.ResolveImagePath(f.Img);
+            if (string.IsNullOrEmpty(src) || !File.Exists(src)) return;
             string dir = Directory.Exists(S.SaveFolder) ? S.SaveFolder : Environment.GetFolderPath(Environment.SpecialFolder.MyPictures);
             using (var dlg = new SaveFileDialog { Filter = "PNG image (*.png)|*.png", FileName = NiceName(it), InitialDirectory = dir, OverwritePrompt = true, AddExtension = true, DefaultExt = "png" })
             {
@@ -647,7 +654,9 @@ namespace Pulp
         {
             var f = Store.Get(it.Id);
             if (f?.Img == null) return;
-            try { Process.Start(new ProcessStartInfo(Store.ImagePath(f.Img)) { UseShellExecute = true }); } catch { }
+            string path = Store.ResolveImagePath(f.Img);
+            if (string.IsNullOrEmpty(path) || !File.Exists(path)) return;
+            try { Process.Start(new ProcessStartInfo(path) { UseShellExecute = true }); } catch { }
         }
 
         void ShowFileInFolder(Item it)
@@ -999,6 +1008,10 @@ namespace Pulp
             Panel.AllowClose = true;
             fgHook?.Dispose();
             tray.Visible = false;
+            var ti = tray.Icon;
+            tray.Icon = null;
+            try { ti?.Dispose(); } catch { }
+            try { tray.Dispose(); } catch { }
             captureTimer.Stop();
             msg.Dispose();
             Panel.Hide();

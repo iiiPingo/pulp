@@ -110,7 +110,7 @@ namespace Pulp
         // shared, cached fonts: never dispose what this returns
         public static Font Get(Weight w, float pt, float scale, bool arabic = false)
         {
-            float px = (float)Math.Round(Px(pt, scale) * 4) / 4f;   // quarter pixels, so the cache stays small
+            float px = Math.Max(1f, (float)Math.Round(Px(pt, scale) * 4) / 4f);   // quarter pixels, so the cache stays small
             string key = (int)w + (arabic ? "a" : "l") + px.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture);
             lock (cache)
             {
@@ -123,6 +123,7 @@ namespace Pulp
 
         public static Font Make(Weight w, float px, bool arabic)
         {
+            if (px < 1f || float.IsNaN(px) || float.IsInfinity(px)) px = 12f;
             var fam = Family(FamilyFor(w, arabic));
             var style = w == Weight.Bold ? FontStyle.Bold : FontStyle.Regular;
             if (fam != null && fam.IsStyleAvailable(style)) return new Font(fam, px, style, GraphicsUnit.Pixel);
@@ -134,7 +135,7 @@ namespace Pulp
         public static Font GetLexend(Weight w, float pt, float scale)
         {
             bool bold = w != Weight.Medium;
-            float px = (float)Math.Round(Px(pt, scale) * 4) / 4f;
+            float px = Math.Max(1f, (float)Math.Round(Px(pt, scale) * 4) / 4f);
             string key = (bold ? "xb" : "xm") + px.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture);
             lock (cache)
             {
@@ -152,7 +153,7 @@ namespace Pulp
         // a system font by name (icon glyphs, Consolas), cached the same way
         public static Font Plain(string family, float pt, float scale)
         {
-            float px = (float)Math.Round(Px(pt, scale) * 4) / 4f;
+            float px = Math.Max(1f, (float)Math.Round(Px(pt, scale) * 4) / 4f);
             string key = "i" + family + px.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture);
             lock (cache)
             {

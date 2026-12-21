@@ -203,6 +203,7 @@ namespace Pulp
         {
             lock (db.Gate)   // waits for a query running on another thread
             {
+                if (db.IsClosed) return;
                 try { db.Exec("INSERT OR REPLACE INTO meta(k, v) VALUES('clean', '1')"); } catch (Exception ex) { Log.Crash(ex); }
                 try { db.Exec("PRAGMA wal_checkpoint(TRUNCATE)"); } catch (Exception ex) { Log.Crash(ex); }   // the -wal is moved too, so nothing is lost
                 db.Dispose();
@@ -369,6 +370,41 @@ namespace Pulp
 
         public string ImagePath(string img) => Path.Combine(ImgDir, img);
         public string ThumbPath(string img) => Path.Combine(ThumbDir, img);
+
+        // Resolves an image's on-disk path across the 1.7+ Clipboard Images layout, legacy relative/absolute paths, and thumbnail fallback.
+        public string ResolveImagePath(string img) => ResolveImagePath(Dir, ImgDir, ThumbDir, img);
+
+        public static string ResolveImagePath(string dir, string imgDir, string thumbDir, string img)
+        {
+            if (string.IsNullOrWhiteSpace(img)) return "";
+            string trimmed = img.Trim();
+            string direct = Path.Combine(imgDir, trimmed);
+            if (File.Exists(direct)) return direct;
+            if (Path.IsPathRooted(trimmed) && File.Exists(trimmed)) return trimmed;
+            string name = Path.GetFileName(trimmed);
+            if (!string.IsNullOrEmpty(name))
+            {
+                string inImgDir = Path.Combine(imgDir, name);
+                if (File.Exists(inImgDir)) return inImgDir;
+                if (!string.IsNullOrEmpty(dir))
+                {
+                    string legacyImg = Path.Combine(dir, "images", name);
+                    if (File.Exists(legacyImg)) return legacyImg;
+                    string parent = Path.GetDirectoryName(dir);
+                    if (!string.IsNullOrEmpty(parent))
+                    {
+                        string parentLegacy = Path.Combine(parent, "images", name);
+                        if (File.Exists(parentLegacy)) return parentLegacy;
+                    }
+                }
+                if (!string.IsNullOrEmpty(thumbDir))
+                {
+                    string thumb = Path.Combine(thumbDir, name);
+                    if (File.Exists(thumb)) return thumb;
+                }
+            }
+            return direct;
+        }
 
         // ------------------------------------------------------------ reads
         const string Cols = "id, kind, ts, pinned, substr(text,1,400), app, img, w, h, bytes, lines, len, original, ocr";

@@ -36,6 +36,12 @@ namespace Pulp
         [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr h);
         [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr h);
         [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+        [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
+        [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int nCmdShow);
+        [DllImport("user32.dll", SetLastError = true)] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y, int cx, int cy, uint uFlags);
+        public const int SW_HIDE = 0, SW_SHOWNOACTIVATE = 4, SW_RESTORE = 9;
+        public static readonly IntPtr HWND_TOPMOST = new IntPtr(-1);
+        public const uint SWP_NOSIZE = 0x0001, SWP_NOMOVE = 0x0002, SWP_NOACTIVATE = 0x0010, SWP_SHOWWINDOW = 0x0040;
         [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
         [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint a, uint b, bool attach);
         [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
@@ -196,22 +202,36 @@ namespace Pulp
         IntPtr db;
         public readonly object Gate = new object();
 
+        public bool IsClosed => db == IntPtr.Zero;
+
         public SqliteDb(string path)
         {
-            // READWRITE | CREATE | FULLMUTEX
-            int rc = Sql.sqlite3_open_v2(Encoding.UTF8.GetBytes(path + "\0"), out db, 0x02 | 0x04 | 0x10000, IntPtr.Zero);
-            if (rc != 0) { string m = Error(); Sql.sqlite3_close(db); db = IntPtr.Zero; throw new IOException("Couldn't open the history database (" + rc + "): " + m); }
-            Sql.sqlite3_busy_timeout(db, 4000);
+            // READWRITE | CREATE | FULLMUTEX; retry briefly on transient OneDrive / antivirus locks
+            byte[] utf8 = Encoding.UTF8.GetBytes(path + "\0");
+            int rc = 0;
+            for (int attempt = 0; attempt < 3; attempt++)
+            {
+                rc = Sql.sqlite3_open_v2(utf8, out db, 0x02 | 0x04 | 0x10000, IntPtr.Zero);
+                if (rc == 0) break;
+                string err = Error();
+                if (db != IntPtr.Zero) { Sql.sqlite3_close(db); db = IntPtr.Zero; }
+                bool transient = rc == 5 || rc == 6 || rc == 14;   // SQLITE_BUSY / LOCKED / CANTOPEN
+                if (!transient || attempt == 2) throw new IOException("Couldn't open the history database (" + rc + "): " + err);
+                System.Threading.Thread.Sleep(150);
+            }
+            Sql.sqlite3_busy_timeout(db, 5000);
         }
 
         public string Error()
         {
+            if (db == IntPtr.Zero) return "closed";
             IntPtr p = Sql.sqlite3_errmsg16(db);
             return p == IntPtr.Zero ? "unknown" : Marshal.PtrToStringUni(p);
         }
 
         public Stmt Prepare(string sql)
         {
+            if (db == IntPtr.Zero) throw new ObjectDisposedException("SqliteDb");
             int rc = Sql.sqlite3_prepare16_v2(db, sql, sql.Length * 2, out IntPtr st, IntPtr.Zero);
             if (rc != 0) throw new InvalidOperationException("SQL error " + rc + ": " + Error() + " in: " + sql);
             return new Stmt(this, st);
@@ -219,15 +239,23 @@ namespace Pulp
 
         public int Exec(string sql, params object[] args)
         {
-            lock (Gate) using (var st = Prepare(sql)) { st.Bind(args); while (st.Step()) { } return Sql.sqlite3_changes(db); }
+            lock (Gate)
+            {
+                if (db == IntPtr.Zero) throw new ObjectDisposedException("SqliteDb");
+                using (var st = Prepare(sql)) { st.Bind(args); while (st.Step()) { } return Sql.sqlite3_changes(db); }
+            }
         }
 
         public long Scalar(string sql, params object[] args)
         {
-            lock (Gate) using (var st = Prepare(sql)) { st.Bind(args); return st.Step() && !st.IsNull(0) ? st.Long(0) : 0; }
+            lock (Gate)
+            {
+                if (db == IntPtr.Zero) throw new ObjectDisposedException("SqliteDb");
+                using (var st = Prepare(sql)) { st.Bind(args); return st.Step() && !st.IsNull(0) ? st.Long(0) : 0; }
+            }
         }
 
-        public long LastId => Sql.sqlite3_last_insert_rowid(db);
+        public long LastId => db == IntPtr.Zero ? 0 : Sql.sqlite3_last_insert_rowid(db);
 
         public void Dispose()
         {

@@ -129,13 +129,17 @@ namespace Pulp
             sbHideTimer.Tick += (o, e) =>
             {
                 sbHideTimer.Stop();
-                if (!sbDrag && !sbHover)
-                    Motion.To(this, "sbAlpha", 0f, 240.0, v => { sbAlpha = v; if (Visible) Invalidate(BarZone); });
+                try
+                {
+                    if (!sbDrag && !sbHover)
+                        Motion.To(this, "sbAlpha", 0f, 240.0, v => { sbAlpha = v; if (Visible) Invalidate(BarZone); });
+                }
+                catch (Exception ex) { Log.Crash(ex); }
             };
-            zoomNoteTimer.Tick += (o, e) => { zoomNoteTimer.Stop(); Invalidate(new Rectangle(0, Ht - FooterH, W, FooterH)); };
-            touchIdle.Tick += (o, e) => { touchIdle.Stop(); Invalidate(); };
+            zoomNoteTimer.Tick += (o, e) => { zoomNoteTimer.Stop(); try { Invalidate(new Rectangle(0, Ht - FooterH, W, FooterH)); } catch (Exception ex) { Log.Crash(ex); } };
+            touchIdle.Tick += (o, e) => { touchIdle.Stop(); try { Invalidate(); } catch (Exception ex) { Log.Crash(ex); } };
             searchTimer = new Timer { Interval = 110 };
-            searchTimer.Tick += (o, e) => { searchTimer.Stop(); if (search.Text.Trim() != query) { query = search.Text.Trim(); Reload(false); } };
+            searchTimer.Tick += (o, e) => { searchTimer.Stop(); try { if (search.Text.Trim() != query) { query = search.Text.Trim(); Reload(false); } } catch (Exception ex) { Log.Crash(ex); } };
 
             Relayout();
         }
@@ -231,10 +235,11 @@ namespace Pulp
         // new zoom or DPI: fonts, rows and layout follow, and the same row stays at the top of the list
         void Rescale(float newS)
         {
+            if (newS <= 0.01f || float.IsNaN(newS) || float.IsInfinity(newS)) return;
             int anchor = -1, into = 0;
             for (int i = 0; i < tops.Count; i++) if (tops[i] <= scrollY) anchor = i; else break;
             if (anchor >= 0) into = scrollY - tops[anchor];
-            float oldS = s;
+            float oldS = s > 0.01f ? s : newS;
             s = newS;
             MakeFonts();
             SnapScroll();
@@ -253,7 +258,7 @@ namespace Pulp
         // never stretched. suggested = the rectangle Windows proposes for the new DPI.
         void ApplyDpi(float d, Rectangle? suggested)
         {
-            if (d <= 0) return;
+            if (d <= 0.01f || float.IsNaN(d) || float.IsInfinity(d)) return;
             bool changed = Math.Abs(d - dpi) > 0.001f;
             if (changed)
             {
@@ -353,8 +358,22 @@ namespace Pulp
         // open (or bring to the front) with a fresh search; the window keeps its own size and place
         public void ShowWindow()
         {
-            bool wasVisible = Visible && WindowState != FormWindowState.Minimized;
-            if (!placed) { PlaceFromSettings(); placed = true; }
+            bool iconic = IsHandleCreated && Native.IsIconic(Handle);
+            bool wasVisible = Visible && WindowState != FormWindowState.Minimized && !iconic;
+            // Cancel any lingering hide animation and guarantee full opacity
+            Motion.CancelOwner(this);
+            if (Opacity < 1.0) Opacity = 1.0;
+
+            if (!placed)
+            {
+                PlaceFromSettings();
+                placed = true;
+            }
+            else if (!iconic && WindowState != FormWindowState.Minimized)
+            {
+                EnsureOnVisibleMonitor();
+            }
+
             if (!wasVisible)
             {
                 hover = null;
@@ -367,11 +386,32 @@ namespace Pulp
                 SnapScroll();
                 Reload(true);
             }
-            if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+
+            // If natively minimized, SW_RESTORE before setting WindowState = Normal so WinForms doesn't desync
+            if (iconic || WindowState == FormWindowState.Minimized)
+            {
+                if (IsHandleCreated) Native.ShowWindow(Handle, Native.SW_RESTORE);
+                WindowState = FormWindowState.Normal;
+                EnsureOnVisibleMonitor();
+            }
+
             Relayout();
             placing = !wasVisible;
             try { Show(); } finally { placing = false; }
+            if (Opacity < 1.0) Opacity = 1.0;
             SyncDpi();   // Windows knows best which monitor it ended up on
+            EnsureOnVisibleMonitor();
+
+            // Reliable foreground activation while preserving Keep on top state
+            if (!app.S.KeepOnTop)
+            {
+                TopMost = true;
+                TopMost = false;
+            }
+            else if (!TopMost)
+            {
+                TopMost = true;
+            }
             Activate();
             Native.ForceForeground(Handle);
             search.Focus();
@@ -379,25 +419,40 @@ namespace Pulp
             Invalidate();
         }
 
+        void EnsureOnVisibleMonitor()
+        {
+            var workAreas = Screen.AllScreens.Select(sc => sc.WorkingArea).ToArray();
+            var fallback = Screen.FromPoint(Cursor.Position).WorkingArea;
+            var cur = Bounds;
+            var fixedRect = WindowBounds.EnsureVisible(cur, workAreas, fallback, Size, S(40), S(10), S(30));
+            if (fixedRect != cur)
+            {
+                placing = true;
+                try { Bounds = fixedRect; }
+                finally { placing = false; }
+            }
+        }
+
         void PlaceFromSettings()
         {
             var st = app.S;
             var r = new Rectangle(st.WinX, st.WinY, st.WinW, st.WinH);
-            bool onScreen = st.WinW > 0 && Screen.AllScreens.Any(sc => sc.WorkingArea.IntersectsWith(new Rectangle(r.X + S(40), r.Y + S(10), Math.Max(1, r.Width - S(80)), S(30))));
+            var workAreas = Screen.AllScreens.Select(sc => sc.WorkingArea).ToArray();
+            bool onScreen = WindowBounds.IsVisibleOnAny(r, workAreas, S(40), S(10), S(30));
             placing = true;
             try
             {
                 if (onScreen)
                 {
                     ApplyDpi(Dpi.ForRect(r), null);   // sizes for that monitor; the saved size is kept as it was
-                    Bounds = r;
+                    Bounds = WindowBounds.EnsureVisible(r, workAreas, Screen.FromRectangle(r).WorkingArea, Size, S(40), S(10), S(30));
                     return;
                 }
                 var wa = Screen.FromPoint(Cursor.Position).WorkingArea;
                 placing = false;
                 ApplyDpi(Dpi.ForPoint(Cursor.Position), null);
                 placing = true;
-                Location = new Point(wa.X + (wa.Width - Width) / 2, wa.Y + (wa.Height - Height) / 2);
+                Bounds = WindowBounds.EnsureVisible(Rectangle.Empty, workAreas, wa, Size, S(40), S(10), S(30));
             }
             finally { placing = false; }
         }
@@ -405,8 +460,9 @@ namespace Pulp
         public void SaveBounds()
         {
             if (!placed) return;
-            var b = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
-            if (b.Width < 100 || b.Height < 100) return;
+            bool iconic = IsHandleCreated && Native.IsIconic(Handle);
+            var b = (WindowState == FormWindowState.Normal && !iconic) ? Bounds : RestoreBounds;
+            if (!WindowBounds.IsValidSaved(b)) return;
             app.S.WinX = b.X; app.S.WinY = b.Y; app.S.WinW = b.Width; app.S.WinH = b.Height;
             app.S.Save();
         }
@@ -449,7 +505,7 @@ namespace Pulp
         protected override void OnResize(EventArgs e)
         {
             base.OnResize(e);
-            if (search == null) return;
+            if (search == null || WindowState == FormWindowState.Minimized || ClientSize.Width <= 0 || ClientSize.Height <= 0) return;
             Relayout();
             ClampScroll();
             Invalidate();
@@ -527,12 +583,14 @@ namespace Pulp
         // ------------------------------------------------------------ data
         void Reload(bool sync, long keepId = 0)
         {
+            var st = app.Store;
+            if (st == null) return;
             int g = ++gen;
             string q = EffectiveQuery;
             int want = Math.Max(Page, Math.Min(rows.Count, 400));
             if (sync)
             {
-                try { Apply(app.Store.List(q, 0, want), want, app.Store.Count(), keepId, q); }
+                try { Apply(st.List(q, 0, want), want, st.Count(), keepId, q); }
                 catch (Exception ex) { Log.Crash(ex); Failed(ex); }
                 return;
             }
@@ -547,7 +605,7 @@ namespace Pulp
                 scrollY = 0; SnapScroll();
                 Invalidate();
             }
-            Task.Run(() => Tuple.Create(app.Store.List(q, 0, want), app.Store.Count())).ContinueWith(t =>
+            Task.Run(() => Tuple.Create(st.List(q, 0, want), st.Count())).ContinueWith(t =>
             {
                 if (g != gen || IsDisposed) return;
                 if (t.IsFaulted) { Log.Crash(t.Exception); Failed(t.Exception.GetBaseException()); return; }
@@ -594,11 +652,12 @@ namespace Pulp
 
         void LoadMore()
         {
-            if (!more || loadingMore) return;
+            var st = app.Store;
+            if (!more || loadingMore || st == null) return;
             loadingMore = true;
             int g = gen, off = rows.Count;
             string q = EffectiveQuery;
-            Task.Run(() => app.Store.List(q, off, Page)).ContinueWith(t =>
+            Task.Run(() => st.List(q, off, Page)).ContinueWith(t =>
             {
                 loadingMore = false;
                 if (t.IsFaulted) { Log.Crash(t.Exception); return; }
@@ -725,6 +784,7 @@ namespace Pulp
 
         protected override void OnPaint(PaintEventArgs e)
         {
+            if (ClientSize.Width <= 0 || ClientSize.Height <= 0) return;
             var g = e.Graphics;
             Theme.Crisp(g);   // grayscale text, no ClearType fringes
             Theme.Canvas(g, ClientSize, ClientRectangle);   // the page: the family's gradient, lit by the accent
@@ -1244,16 +1304,18 @@ namespace Pulp
             }
             var h = FindHit(e.Location);
             string k = h?.Key;
+            bool isImageRowHit = h?.Row != null && h.Row.Kind == Kind.Image && k != null
+                && (k.StartsWith("row:", StringComparison.Ordinal) || k.StartsWith("act:", StringComparison.Ordinal));
             if (k != hover)
             {
                 hover = k;
                 UpdateRowHoverPill(h);
-                if (h?.Row != null && h.Row.Kind == Kind.Image && (k.StartsWith("row:", StringComparison.Ordinal) || k.StartsWith("act:", StringComparison.Ordinal)))
+                if (isImageRowHit)
                 {
                     int idx = rows.IndexOf(h.Row);
                     if (idx >= 0)
                     {
-                        var rowRect = new Rectangle(S(10), ListRect.Y + tops[idx] - scrollY + S(2), W - S(20), RowH(rows[idx]) - S(4));
+                        var rowRect = ImagePreviewLayout.RowCardRect(ListRect.Y, tops[idx], scrollY, W, RowH(rows[idx]), s);
                         preview?.HoverImage(h.Row, RectangleToScreen(rowRect), Bounds, dpi);
                     }
                 }
@@ -1264,6 +1326,16 @@ namespace Pulp
                 Invalidate();
                 string label = k == "ontop" ? (app.S.KeepOnTop ? "Stop keeping on top" : "Keep on top") : TipFor(k, h?.Row);
                 if (label != tip.GetToolTip(this)) tip.SetToolTip(this, label);
+            }
+            else if (isImageRowHit && preview != null && preview.ActiveItemId != h.Row.Id && preview.PendingItemId != h.Row.Id)
+            {
+                // Re-arm preview if it was dismissed (e.g. click, Esc, deactivate) while cursor stayed on the same image row
+                int idx = rows.IndexOf(h.Row);
+                if (idx >= 0)
+                {
+                    var rowRect = ImagePreviewLayout.RowCardRect(ListRect.Y, tops[idx], scrollY, W, RowH(rows[idx]), s);
+                    preview.HoverImage(h.Row, RectangleToScreen(rowRect), Bounds, dpi);
+                }
             }
             Cursor = h != null ? Cursors.Hand : Cursors.Default;
         }
@@ -1415,6 +1487,35 @@ namespace Pulp
         public void FocusSearch() { if (Visible) search.Focus(); }
     }
 
+    // Pure saved-window-bounds validation & multi-monitor clamping (unit-tested).
+    static class WindowBounds
+    {
+        // Reject parked Win32 minimized coordinates (-32000, -32000) and degenerate rects.
+        public static bool IsValidSaved(Rectangle r) =>
+            r.Width >= 100 && r.Height >= 100 && r.X > -10000 && r.Y > -10000 && r.X < 30000 && r.Y < 30000;
+
+        public static bool IsVisibleOnAny(Rectangle r, IEnumerable<Rectangle> workAreas, int insetX = 40, int insetY = 10, int bandH = 30)
+        {
+            if (!IsValidSaved(r) || workAreas == null) return false;
+            var grab = new Rectangle(r.X + insetX, r.Y + insetY, Math.Max(1, r.Width - insetX * 2), Math.Max(1, bandH));
+            return workAreas.Any(wa => wa.Width > 0 && wa.Height > 0 && wa.IntersectsWith(grab));
+        }
+
+        // Ensures the window rect is reachable on an active monitor; if off-screen or parked at -32000, centers/clamps onto fallbackWorkArea.
+        public static Rectangle EnsureVisible(Rectangle r, IEnumerable<Rectangle> workAreas, Rectangle fallbackWorkArea, Size fallbackSize, int insetX = 40, int insetY = 10, int bandH = 30)
+        {
+            if (IsVisibleOnAny(r, workAreas, insetX, insetY, bandH))
+                return r;
+            int w = IsValidSaved(r) ? r.Width : Math.Max(100, fallbackSize.Width);
+            int h = IsValidSaved(r) ? r.Height : Math.Max(100, fallbackSize.Height);
+            if (fallbackWorkArea.Width > 0) w = Math.Min(w, fallbackWorkArea.Width);
+            if (fallbackWorkArea.Height > 0) h = Math.Min(h, fallbackWorkArea.Height);
+            int x = fallbackWorkArea.X + Math.Max(0, (fallbackWorkArea.Width - w) / 2);
+            int y = fallbackWorkArea.Y + Math.Max(0, (fallbackWorkArea.Height - h) / 2);
+            return new Rectangle(x, y, w, h);
+        }
+    }
+
     // Small LRU of decoded thumbnails, plus sharp copies made from the full image when a box needs more
     // pixels than the saved thumbnail has (high zoom / high DPI). Those are made in the background at
     // exactly the box size, so scrolling only ever copies them 1:1. Nothing is ever scaled up.
@@ -1452,8 +1553,8 @@ namespace Pulp
                 if (ui == null) ui = TaskScheduler.FromCurrentSynchronizationContext();
                 Task.Run(() =>
                 {
-                    string p = store.ImagePath(img);
-                    if (!File.Exists(p)) return null;
+                    string p = store.ResolveImagePath(img);
+                    if (string.IsNullOrEmpty(p) || !File.Exists(p)) return null;
                     using (var full = ImageTools.Load(p)) return ImageTools.Thumb(full, want.Width, want.Height);
                 }).ContinueWith(t =>
                 {
@@ -1476,8 +1577,8 @@ namespace Pulp
             try
             {
                 string p = store.ThumbPath(img);
-                if (!File.Exists(p)) p = store.ImagePath(img);
-                if (File.Exists(p))
+                if (!File.Exists(p)) p = store.ResolveImagePath(img);
+                if (!string.IsNullOrEmpty(p) && File.Exists(p))
                 {
                     b = ImageTools.Load(p);
                     if (b.Width > 400 || b.Height > 300) { var t = ImageTools.Thumb(b, 256, 160); b.Dispose(); b = t; }

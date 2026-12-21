@@ -406,36 +406,62 @@ namespace Pulp
 
         public void Apply(Form f, Icon original)
         {
+            if (f == null || f.IsDisposed) return;
             Icon next = null, nextSmall = null;
             try
             {
                 next = Theme.NewAccentIcon();
                 if (next != null) nextSmall = Theme.NewAccentIcon(Math.Max(16, SystemInformation.SmallIconSize.Width));
-                else next = (Icon)original.Clone();   // tangerine: this window's copy of the exe's own icon
+                else if (original != null) next = (Icon)original.Clone();   // tangerine: this window's copy of the exe's own icon
             }
-            catch (Exception ex) { Log.Crash(ex); }   // the original icon is a fine fallback
+            catch (Exception ex)
+            {
+                Log.Crash(ex);   // the original icon is a fine fallback
+                next?.Dispose(); next = null;
+                nextSmall?.Dispose(); nextSmall = null;
+            }
             Icon oldOwn = own, oldSmall = small;
             own = next;
             small = nextSmall;
-            f.Icon = next ?? original;
-            Push(f);
-            oldOwn?.Dispose();   // only after the window has let go of them
-            oldSmall?.Dispose();
+            try
+            {
+                if (!f.IsDisposed)
+                {
+                    f.Icon = next ?? original;
+                    Push(f);
+                }
+            }
+            catch (Exception ex) { Log.Crash(ex); }
+            finally
+            {
+                // Dispose old owned handles only after the window has switched to the new ones, and never dispose `original`.
+                if (oldOwn != null && !ReferenceEquals(oldOwn, original) && !ReferenceEquals(oldOwn, own))
+                    try { oldOwn.Dispose(); } catch { }
+                if (oldSmall != null && !ReferenceEquals(oldSmall, original) && !ReferenceEquals(oldSmall, small))
+                    try { oldSmall.Dispose(); } catch { }
+            }
         }
 
         // tells Windows directly, so the taskbar button changes at once. Also needed when the window handle is made.
         public void Push(Form f)
         {
-            if (!f.IsHandleCreated || f.Icon == null) return;
+            if (f == null || f.IsDisposed || !f.IsHandleCreated || f.Icon == null) return;
             try
             {
                 Native.SendMessage(f.Handle, WM_SETICON, (IntPtr)1 /* ICON_BIG */, f.Icon.Handle);
                 Native.SendMessage(f.Handle, WM_SETICON, IntPtr.Zero /* ICON_SMALL */, (small ?? f.Icon).Handle);
             }
+            catch (ObjectDisposedException) { }
             catch (EntryPointNotFoundException) { }   // only off Windows (the render tests under Mono)
         }
 
-        public void Dispose() { own?.Dispose(); small?.Dispose(); own = small = null; }
+        public void Dispose()
+        {
+            var o = own; var sm = small;
+            own = small = null;
+            try { o?.Dispose(); } catch { }
+            try { sm?.Dispose(); } catch { }
+        }
     }
 
     enum ThemeMode { Dark, Oled, Light }
@@ -579,12 +605,12 @@ namespace Pulp
                     g.DrawImage(hi, new Rectangle(0, 0, sz, sz));
                 }
                 IntPtr h = bmp.GetHicon();
-                using (var tmp = Icon.FromHandle(h))
+                try
                 {
-                    var ico = (Icon)tmp.Clone();
-                    Native.DestroyIcon(h);
-                    return ico;
+                    using (var tmp = Icon.FromHandle(h))
+                        return (Icon)tmp.Clone();
                 }
+                finally { if (h != IntPtr.Zero) Native.DestroyIcon(h); }
             }
         }
     }
