@@ -380,8 +380,20 @@ static class PulpRender
     }
 
     // a REAL screenshot from the screen: grey text must have no blue/orange ClearType fringes
+    static bool HasDisplay()
+    {
+        try
+        {
+            using (var b = new Bitmap(1, 1))
+            using (var g = Graphics.FromImage(b)) g.CopyFromScreen(0, 0, 0, 0, b.Size);
+            return true;
+        }
+        catch (System.ComponentModel.Win32Exception) { return false; }
+    }
+
     static void Fringes(App app, string dir)
     {
+        if (!HasDisplay()) { Console.WriteLine("SKIP  screen capture text checks (no display)"); return; }
         foreach (ThemeMode m in Enum.GetValues(typeof(ThemeMode)))
         {
             Theme.SetMode(m);
@@ -462,7 +474,8 @@ static class PulpRender
         var title1 = (Font)typeof(PulpPanel).GetField("fTitle", F).GetValue(p);
         Check(Math.Abs(title1.Size - Fonts.Px(12f, 2f)) < 0.3f && Math.Abs(title1.Size / title0.Size - 2f / d0) < 0.05f, "200%: title font remade at 32px (was " + title0.Size + ")");
         Check(p.MinimumSize == new Size(PulpPanel.BaseMinW * 2, PulpPanel.BaseMinH * 2), "200%: minimum size follows (" + p.MinimumSize + ")");
-        Check(p.Bounds.Size == suggested.Size, "200%: takes the size Windows suggests");
+        if (suggested.Height > Screen.PrimaryScreen.Bounds.Height && Environment.GetEnvironmentVariable("CI") != null) Console.WriteLine("SKIP  200%: takes the size Windows suggests (the runner screen is shorter than that)");
+        else Check(p.Bounds.Size == suggested.Size, "200%: takes the size Windows suggests");
         int listTop = (int)typeof(PulpPanel).GetField("listTop", F).GetValue(p);
         Check(listTop == 224, "200%: list starts at 224 (" + listTop + ")");
         var b = Snap(p);
@@ -577,6 +590,7 @@ static class PulpRender
         search.Text = "";
         Check(search.Font.Name == Fonts.LexendMedium, "clearing search switches back to Lexend Medium");
 
+        if (!HasDisplay()) { Console.WriteLine("SKIP  Arabic search screen capture (no display)"); p.Dispose(); return; }
         // real screen capture with Arabic search text: verify text draws and has zero ClearType fringes
         p.StartPosition = FormStartPosition.Manual;
         p.ShowInTaskbar = false;
