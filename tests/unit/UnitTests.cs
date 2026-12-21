@@ -38,6 +38,7 @@ static class UnitTests
         RestoreButtonChecks();
         MenuCentreChecks();
         HardeningChecks();
+        FeatureChecks();
         if (Environment.OSVersion.Platform == PlatformID.Win32NT) WindowIconChecks();   // reads the icons back from Windows itself
         else Console.WriteLine("SKIP  window icon checks (Windows only)");
         try { if (Directory.Exists(appDir)) Directory.Delete(appDir, true); } catch { }
@@ -1526,5 +1527,142 @@ static class UnitTests
             Check(ImagePreviewLayout.HitTestRowIndex(new Point(clientW / 2, listTop - 4), listRect, tops, heights, scrollY, scale) == -1,
                 "HitTestRowIndex ignores points above listTop at scale " + scale.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture));
         }
+    }
+
+    // ------------------------------------------------------------ Commit 2: Hide/Unhide, scaled row icons, hex swatch, video URLs
+    static void FeatureChecks()
+    {
+        // 1. is_hidden schema migration on an existing DB without dropping rows + search privacy + real payload
+        string tmp = Path.Combine(Path.GetTempPath(), "PulpTests-hidden-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            string root = Path.Combine(tmp, "Pulp Data");
+            DataDir.EnsureLayout(root);
+            string dbPath = DataDir.DbPath(root);
+            // Create a legacy 1.8.0 items table WITHOUT the is_hidden column
+            using (var raw = new SqliteDb(dbPath))
+            {
+                raw.Exec(@"CREATE TABLE items(
+                    id INTEGER PRIMARY KEY, kind INTEGER NOT NULL, ts INTEGER NOT NULL, created INTEGER NOT NULL,
+                    pinned INTEGER NOT NULL DEFAULT 0, hash TEXT NOT NULL, text TEXT, html BLOB, rtf BLOB,
+                    rich INTEGER NOT NULL DEFAULT 0, original TEXT, app TEXT, img TEXT,
+                    w INTEGER NOT NULL DEFAULT 0, h INTEGER NOT NULL DEFAULT 0, bytes INTEGER NOT NULL DEFAULT 0,
+                    lines INTEGER NOT NULL DEFAULT 0, len INTEGER NOT NULL DEFAULT 0, ocr INTEGER NOT NULL DEFAULT 0)");
+                raw.Exec("INSERT INTO items(kind, ts, created, pinned, hash, text, app, lines, len) VALUES(0, 1000, 1000, 0, 't:legacy1', 'legacy keep me', 'Notepad', 1, 14)");
+            }
+
+            long secretId, normalId;
+            using (var st = new Store(root))
+            {
+                var all = st.List("", 0, 20);
+                Check(all.Count == 1 && all[0].Preview == "legacy keep me" && !all[0].IsHidden, "is_hidden migration keeps existing rows with IsHidden=false");
+
+                secretId = st.AddText("super-secret-api-token-9988", Kind.Text, null, null, "Terminal");
+                normalId = st.AddText("public-note-hello", Kind.Text, null, null, "Notepad");
+                st.SetHidden(secretId, true);
+
+                var secItem = st.GetItem(secretId);
+                Check(secItem != null && secItem.IsHidden, "SetHidden(true) persists on the item");
+                // Real payload is still intact for copying/pasting without revealing
+                var full = st.Get(secretId);
+                Check(full != null && full.Text == "super-secret-api-token-9988", "hidden item keeps full real clipboard payload");
+
+                // Search privacy: searching for secret text must NOT return hidden item
+                var hitSecret = st.List("super-secret-api-token", 0, 20);
+                Check(hitSecret.Count == 0, "search does not match or leak hidden item text");
+                var hitNormal = st.List("public-note", 0, 20);
+                Check(hitNormal.Count == 1 && hitNormal[0].Id == normalId, "search still matches non-hidden items normally");
+                var listedAll = st.List("", 0, 20);
+                Check(listedAll.Any(x => x.Id == secretId && x.IsHidden), "unfiltered list still includes hidden item marked IsHidden");
+                st.FlushAndClose();
+            }
+
+            // Reopen to confirm persistence across restarts
+            using (var st2 = new Store(root))
+            {
+                var secItem = st2.GetItem(secretId);
+                Check(secItem != null && secItem.IsHidden, "is_hidden survives reopen");
+                st2.SetHidden(secretId, false);
+                Check(!st2.GetItem(secretId).IsHidden, "SetHidden(false) clears hidden state");
+                Check(st2.List("super-secret-api-token", 0, 20).Count == 1, "once unhidden permanently, search finds the item again");
+                st2.FlushAndClose();
+            }
+        }
+        finally { try { Directory.Delete(tmp, true); } catch { } }
+
+        // 2. Hide / reveal / stop-hiding / auto-remask on tray hide in PulpPanel
+        Motion.Headless = true;
+        try
+        {
+            WithWindows("hidden-panel", (app, panel) =>
+            {
+                long id = app.Store.AddText("private-passphrase", Kind.Text, null, null, "Notes");
+                var it = app.Store.GetItem(id);
+                Check(!panel.IsMasked(it), "normal text item is not masked initially");
+
+                // Clicking Eye hides it
+                panel.ToggleEye(it);
+                Check(it.IsHidden && panel.IsMasked(it), "ToggleEye on normal item marks it hidden and masked");
+
+                // Clicking Eye again reveals inline
+                panel.ToggleEye(it);
+                Check(it.IsHidden && !panel.IsMasked(it) && panel.IsRevealed(it.Id), "ToggleEye on masked item reveals it inline");
+
+                // Hiding to tray auto-remasks revealed items
+                panel.ShowWindow();
+                panel.SetRevealed(it.Id, true);
+                Check(!panel.IsMasked(it), "item is revealed while panel is open");
+                panel.HidePanel();
+                Check(panel.IsMasked(it) && !panel.IsRevealed(it.Id), "HidePanel automatically re-masks temporarily revealed hidden items");
+
+                // Stop hiding clears is_hidden permanently
+                panel.StopHiding(it);
+                Check(!it.IsHidden && !panel.IsMasked(it), "StopHiding permanently un-hides item");
+            });
+        }
+        finally { Motion.Headless = false; }
+
+        // 3. Scaled row action button hitboxes (non-overlapping at 100-150% DPI and 80-150% Zoom)
+        foreach (float dpi in new[] { 1.0f, 1.25f, 1.5f })
+        {
+            foreach (int zoom in new[] { 80, 100, 120, 150 })
+            {
+                float s = dpi * zoom / 100f;
+                int rowH = (int)Math.Round(80 * s) - (int)Math.Round(4 * s);
+                int rightEdge = (int)Math.Round(480 * s);
+                var rects = RowActionLayout.ComputeButtons(rightEdge, 120, rowH, 4, s);
+                bool ok = rects.Length == 4
+                    && RowActionLayout.ActionIconPx(s) >= 12f
+                    && RowActionLayout.TypeIconPx(s) > RowActionLayout.ActionIconPx(s)
+                    && rects[3].Right == rightEdge;
+                for (int i = 0; i < rects.Length && ok; i++)
+                {
+                    if (rects[i].Width < 18 || rects[i].Height != rects[i].Width) ok = false;
+                    if (rects[i].Top < 120 || rects[i].Bottom > 120 + rowH) ok = false;
+                    if (i > 0 && rects[i].Left <= rects[i - 1].Right) ok = false; // strictly non-overlapping with gap
+                }
+                Check(ok, "RowActionLayout non-overlapping buttons at DPI " + (int)(dpi * 100) + "% zoom " + zoom + "%");
+            }
+        }
+
+        // 4. Hex color parsing helper (#RGB and #RRGGBB)
+        Check(RowHelpers.TryParseHexColor("#FF8A3D", out var c1) && c1.R == 255 && c1.G == 138 && c1.B == 61, "TryParseHexColor parses #RRGGBB");
+        Check(RowHelpers.TryParseHexColor("  #0fA  ", out var c2) && c2.R == 0 && c2.G == 255 && c2.B == 170, "TryParseHexColor parses trimmed #RGB");
+        Check(!RowHelpers.TryParseHexColor("FF8A3D", out _), "TryParseHexColor rejects missing #");
+        Check(!RowHelpers.TryParseHexColor("#12345", out _), "TryParseHexColor rejects 5-digit hex");
+        Check(!RowHelpers.TryParseHexColor("#GGGGGG", out _), "TryParseHexColor rejects non-hex characters");
+        Check(!RowHelpers.TryParseHexColor("color #FF8A3D", out _), "TryParseHexColor rejects multi-word text");
+
+        // 5. Video URL detection helper (Send to Pour)
+        Check(Links.IsVideoUrl("https://www.youtube.com/watch?v=dQw4w9WgXcQ"), "IsVideoUrl matches YouTube watch URL");
+        Check(Links.IsVideoUrl("https://youtu.be/dQw4w9WgXcQ"), "IsVideoUrl matches youtu.be short URL");
+        Check(Links.IsVideoUrl("https://www.twitch.tv/shroud"), "IsVideoUrl matches Twitch URL");
+        Check(Links.IsVideoUrl("https://www.tiktok.com/@user/video/123456"), "IsVideoUrl matches TikTok URL");
+        Check(Links.IsVideoUrl("https://vimeo.com/12345678"), "IsVideoUrl matches Vimeo URL");
+        Check(Links.IsVideoUrl("https://www.instagram.com/reel/ABC123/"), "IsVideoUrl matches Instagram reel URL");
+        Check(Links.IsVideoUrl("https://x.com/user/status/123456789"), "IsVideoUrl matches X status URL");
+        Check(!Links.IsVideoUrl("https://github.com/iiiPingo/pulp"), "IsVideoUrl rejects non-video GitHub URL");
+        Check(!Links.IsVideoUrl("https://www.instagram.com/explore/"), "IsVideoUrl rejects non-video Instagram page");
+        Check(!Links.IsVideoUrl("not a url at all"), "IsVideoUrl rejects plain text");
     }
 }

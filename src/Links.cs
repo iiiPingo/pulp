@@ -33,6 +33,40 @@ namespace Pulp
             }
             catch { return ""; }
         }
+
+        // Video URL detection for quiet "Send to Pour" synergy (standalone-safe, pure helper).
+        static readonly string[] VideoHosts =
+        {
+            "youtube.com", "youtu.be", "m.youtube.com", "music.youtube.com",
+            "twitch.tv", "clips.twitch.tv", "m.twitch.tv",
+            "vimeo.com", "tiktok.com", "vm.tiktok.com", "vt.tiktok.com",
+            "dailymotion.com", "dai.ly", "kick.com", "bilibili.com", "b23.tv",
+            "streamable.com", "fb.watch", "v.redd.it",
+        };
+
+        public static bool IsVideoUrl(string url)
+        {
+            if (!IsSingleUrl(url)) return false;
+            if (!Uri.TryCreate(url.Trim(), UriKind.Absolute, out Uri u)) return false;
+            if (u.Scheme != Uri.UriSchemeHttp && u.Scheme != Uri.UriSchemeHttps) return false;
+            string host = u.Host.ToLowerInvariant();
+            if (host.StartsWith("www.", StringComparison.Ordinal)) host = host.Substring(4);
+            string path = u.AbsolutePath.ToLowerInvariant();
+
+            foreach (var vh in VideoHosts)
+                if (host == vh || host.EndsWith("." + vh, StringComparison.Ordinal)) return true;
+
+            if (host == "instagram.com" || host.EndsWith(".instagram.com", StringComparison.Ordinal))
+                return path.StartsWith("/reel/", StringComparison.Ordinal) || path.StartsWith("/reels/", StringComparison.Ordinal)
+                    || path.StartsWith("/tv/", StringComparison.Ordinal) || path.StartsWith("/p/", StringComparison.Ordinal);
+            if (host == "x.com" || host == "twitter.com" || host == "mobile.twitter.com" || host == "vxtwitter.com" || host == "fxtwitter.com")
+                return path.Contains("/status/");
+            if (host == "reddit.com" || host.EndsWith(".reddit.com", StringComparison.Ordinal))
+                return path.Contains("/comments/");
+            if (host == "facebook.com" || host == "m.facebook.com")
+                return path.StartsWith("/watch", StringComparison.Ordinal) || path.StartsWith("/reel/", StringComparison.Ordinal) || path.Contains("/videos/");
+            return false;
+        }
     }
 
     // Removes tracking from links using plain-text rules. Only known parameters are touched, the rest of the

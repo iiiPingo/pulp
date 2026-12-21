@@ -552,6 +552,16 @@ namespace Pulp
             Panel.Invalidate();
         }
 
+        public void SetHidden(Item it, bool hidden)
+        {
+            if (it == null) return;
+            it.IsHidden = hidden;
+            long id = it.Id;
+            if (worker != null) worker.Post(() => { Store?.SetHidden(id, hidden); Ui(Panel.StoreChanged); });
+            else Store?.SetHidden(id, hidden);
+            Panel?.Invalidate();
+        }
+
         public void DeleteItem(Item it)
         {
             long id = it.Id;
@@ -677,6 +687,19 @@ namespace Pulp
             var f = Store.Get(it.Id);
             if (f?.Text == null || !Links.IsSingleUrl(f.Text)) return;
             try { Process.Start(new ProcessStartInfo(f.Text.Trim()) { UseShellExecute = true }); } catch { }
+        }
+
+        void SendToPour(Item it)
+        {
+            string pourExe = PourLauncher.FindPourExe();
+            if (string.IsNullOrEmpty(pourExe)) return;
+            var f = Store.Get(it.Id);
+            if (f?.Text == null || !Links.IsSingleUrl(f.Text)) return;
+            try
+            {
+                Process.Start(new ProcessStartInfo(pourExe, "\"" + f.Text.Trim() + "\"") { UseShellExecute = false });
+            }
+            catch (Exception ex) { Log.Crash(ex); }
         }
 
         public void OpenDataFolder()
@@ -1086,19 +1109,100 @@ namespace Pulp
             m.Items.Add(Mi("Copy", () => Use(it, false, true, IntPtr.Zero), keys: canPaste ? "Ctrl+Enter" : "Enter", font: fReg));
             m.Items.Add(new ToolStripSeparator());
             m.Items.Add(Mi(it.Pinned ? "Unpin" : "Pin", () => TogglePin(it), keys: "Ctrl+P", font: fReg));
+            if (it.Kind == Kind.Text || it.Kind == Kind.Link)
+            {
+                if (!it.IsHidden)
+                {
+                    m.Items.Add(Mi("Hide text", () => Panel.ToggleEye(it), font: fReg));
+                }
+                else
+                {
+                    bool masked = Panel.IsMasked(it);
+                    m.Items.Add(Mi(masked ? "Unhide text" : "Hide text", () => Panel.ToggleEye(it), font: fReg));
+                    m.Items.Add(Mi("Stop hiding", () => Panel.StopHiding(it), font: fReg));
+                }
+            }
             if (it.Kind == Kind.Image)
             {
-                m.Items.Add(Mi("Save as PNG…", () => SaveImageAs(it), keys: "Ctrl+S", font: fReg));
+                m.Items.Add(Mi("Save image as...", () => SaveImageAs(it), keys: "Ctrl+S", font: fReg));
                 m.Items.Add(Mi("Open image", () => OpenImage(it), font: fReg));
             }
             if (it.Kind == Kind.Files) m.Items.Add(Mi("Show in folder", () => ShowFileInFolder(it), font: fReg));
-            if (it.Kind == Kind.Link) m.Items.Add(Mi("Open link", () => OpenLink(it), font: fReg));
-            if (it.Original != null) m.Items.Add(Mi("Copy original link (before cleaning)", () => CopyOriginal(it), font: fReg));
+            if (it.Kind == Kind.Link)
+            {
+                m.Items.Add(Mi("Open link", () => OpenLink(it), font: fReg));
+                if (!Panel.IsMasked(it) && Links.IsVideoUrl(it.Preview) && !string.IsNullOrEmpty(PourLauncher.FindPourExe()))
+                    m.Items.Add(Mi("Send to Pour", () => SendToPour(it), font: fReg));
+            }
+            if (it.Original != null && !Panel.IsMasked(it)) m.Items.Add(Mi("Copy original link (before cleaning)", () => CopyOriginal(it), font: fReg));
             m.Items.Add(new ToolStripSeparator());
             m.Items.Add(Mi("Delete", () => DeleteItem(it), keys: "Del", font: fReg));
             Panel.SuppressHide = true;
             m.Closed += (o, e) => ReleasePanel();
             m.Show(screen);
+        }
+    }
+
+    // Quiet, standalone-safe Pour.exe detector (cached for 30s so right-click menu open is instant).
+    static class PourLauncher
+    {
+        static string cachedPath;
+        static DateTime cachedAt = DateTime.MinValue;
+
+        public static string FindPourExe()
+        {
+            if ((DateTime.UtcNow - cachedAt).TotalSeconds < 30 && (cachedPath == null || File.Exists(cachedPath)))
+                return cachedPath;
+
+            cachedAt = DateTime.UtcNow;
+            cachedPath = Probe();
+            return cachedPath;
+        }
+
+        static string Probe()
+        {
+            try
+            {
+                string myDir = Path.GetDirectoryName(Application.ExecutablePath) ?? "";
+                string parent = Path.GetDirectoryName(myDir) ?? "";
+                string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+                var candidates = new[]
+                {
+                    Path.Combine(myDir, "Pour.exe"),
+                    Path.Combine(parent, "Pour", "Pour.exe"),
+                    Path.Combine(parent, "Pour", "src", "bin", "Release", "net48", "Pour.exe"),
+                    Path.Combine(local, "Pour", "Pour.exe"),
+                    Path.Combine(local, "Minibar", "Apps", "Pour", "Pour.exe"),
+                    Path.Combine(local, "Programs", "Pour", "Pour.exe"),
+                };
+                foreach (var c in candidates)
+                    if (!string.IsNullOrEmpty(c) && File.Exists(c)) return c;
+
+                using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run"))
+                {
+                    string v = k?.GetValue("Pour") as string;
+                    if (!string.IsNullOrEmpty(v))
+                    {
+                        string exe = ExtractExe(v);
+                        if (!string.IsNullOrEmpty(exe) && File.Exists(exe)) return exe;
+                    }
+                }
+            }
+            catch { }
+            return null;
+        }
+
+        static string ExtractExe(string cmd)
+        {
+            cmd = (cmd ?? "").Trim();
+            if (cmd.Length == 0) return null;
+            if (cmd[0] == '"')
+            {
+                int end = cmd.IndexOf('"', 1);
+                return end > 1 ? cmd.Substring(1, end - 1) : null;
+            }
+            int sp = cmd.IndexOf(' ');
+            return sp > 0 ? cmd.Substring(0, sp) : cmd;
         }
     }
 }

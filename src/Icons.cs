@@ -70,6 +70,8 @@ namespace Pulp
             ['\uE74E'] = "M5.5 4.5 H16 L19.5 8 V18.5 Q19.5 19.5 18.5 19.5 H5.5 Q4.5 19.5 4.5 18.5 V5.5 Q4.5 4.5 5.5 4.5 Z M8 4.5 V8.5 H14.5 V4.5 M8 19.5 V14 H16 V19.5",   // Save
             ['\uE894'] = "M6 6 L18 18 M18 6 L6 18",                                                                             // Clear
             ['\uE8D7'] = "M12 3.5 L19.5 6.3 V11.5 Q19.5 17.4 12 20.5 Q4.5 17.4 4.5 11.5 V6.3 Z M8.8 12 L11.2 14.4 L15.4 10",     // Shield (Apps page)
+            ['\uE890'] = "M2.5 12 Q12 4.5 21.5 12 Q12 19.5 2.5 12 Z O12 12 3.1",                                             // Eye (reveal / hide)
+            ['\uED1A'] = "M2.5 12 Q12 4.5 21.5 12 Q12 19.5 2.5 12 Z O12 12 2.9 M4 4 L20 20",                                 // Eye off (masked / hidden)
             // extras the family shares
             ['\uE70D'] = "M6 9.5 L12 15.5 L18 9.5",                                                                                   // Chevron down
             ['\uE70E'] = "M6 14.5 L12 8.5 L18 14.5",                                                                                   // Chevron up

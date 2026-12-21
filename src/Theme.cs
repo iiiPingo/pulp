@@ -267,7 +267,8 @@ namespace Pulp
         // Segoe Fluent Icons / MDL2 glyphs
         public const string GSearch = "", GLink = "", GText = "", GFolder = "", GImage = "",
             GPin = "", GUnpin = "", GPinned = "", GDelete = "", GSave = "", GCopy = "",
-            GMore = "", GPause = "", GUndo = "", GClear = "", GCheck = "";
+            GMore = "", GPause = "", GUndo = "", GClear = "", GCheck = "",
+            GEye = "\uE890", GEyeOff = "\uED1A";
 
         static bool FontExists(string name)
         {

@@ -23,6 +23,7 @@ namespace Pulp
         public long Bytes;
         public string Original;    // link before cleaning (stage 2)
         public bool HasOcr;
+        public bool IsHidden;      // masked in the list until explicitly revealed
     }
 
     // everything needed to put an item back on the clipboard
@@ -44,7 +45,7 @@ namespace Pulp
         public static long Now => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
         // bump when the tables change: a history last written by another version is checked once on opening
-        const string SchemaVersion = "2";
+        const string SchemaVersion = "3";
 
         // true when opening found the history damaged and repaired it in place (REINDEX)
         public bool Repaired { get; private set; }
@@ -102,7 +103,8 @@ namespace Pulp
                 bytes INTEGER NOT NULL DEFAULT 0,
                 lines INTEGER NOT NULL DEFAULT 0,
                 len INTEGER NOT NULL DEFAULT 0,
-                ocr INTEGER NOT NULL DEFAULT 0)");
+                ocr INTEGER NOT NULL DEFAULT 0,
+                is_hidden INTEGER NOT NULL DEFAULT 0)");
             EnsureColumns();   // a table made by something older gets what is missing before the indexes need it
             db.Exec("CREATE UNIQUE INDEX IF NOT EXISTS ix_hash ON items(hash)");
             db.Exec("CREATE INDEX IF NOT EXISTS ix_order ON items(pinned, ts)");
@@ -119,7 +121,7 @@ namespace Pulp
             new[] { "rtf", "BLOB" }, new[] { "rich", "INTEGER NOT NULL DEFAULT 0" }, new[] { "original", "TEXT" }, new[] { "app", "TEXT" },
             new[] { "img", "TEXT" }, new[] { "w", "INTEGER NOT NULL DEFAULT 0" }, new[] { "h", "INTEGER NOT NULL DEFAULT 0" },
             new[] { "bytes", "INTEGER NOT NULL DEFAULT 0" }, new[] { "lines", "INTEGER NOT NULL DEFAULT 0" }, new[] { "len", "INTEGER NOT NULL DEFAULT 0" },
-            new[] { "ocr", "INTEGER NOT NULL DEFAULT 0" },
+            new[] { "ocr", "INTEGER NOT NULL DEFAULT 0" }, new[] { "is_hidden", "INTEGER NOT NULL DEFAULT 0" },
         };
 
         void EnsureColumns()
@@ -332,6 +334,8 @@ namespace Pulp
 
         public void SetPinned(long id, bool pin) => db.Exec("UPDATE items SET pinned=? WHERE id=?", pin, id);
 
+        public void SetHidden(long id, bool hidden) => db.Exec("UPDATE items SET is_hidden=? WHERE id=?", hidden, id);
+
         public void SetOriginal(long id, string original) => db.Exec("UPDATE items SET original=? WHERE id=?", original, id);
 
         public void Delete(long id)
@@ -407,14 +411,14 @@ namespace Pulp
         }
 
         // ------------------------------------------------------------ reads
-        const string Cols = "id, kind, ts, pinned, substr(text,1,400), app, img, w, h, bytes, lines, len, original, ocr";
+        const string Cols = "id, kind, ts, pinned, substr(text,1,400), app, img, w, h, bytes, lines, len, original, ocr, is_hidden";
 
         static Item ReadItem(Stmt st) => new Item
         {
             Id = st.Long(0), Kind = (Kind)st.Int(1), Ts = st.Long(2), Pinned = st.Long(3) != 0,
             Preview = st.Text(4) ?? "", App = st.Text(5), Img = st.Text(6),
             W = st.Int(7), H = st.Int(8), Bytes = st.Long(9), Lines = st.Int(10), Len = st.Int(11),
-            Original = st.Text(12), HasOcr = st.Int(13) == 1,
+            Original = st.Text(12), HasOcr = st.Int(13) == 1, IsHidden = st.Int(14) != 0,
         };
 
         static string EscapeLike(string s) => s.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_");
@@ -437,7 +441,8 @@ namespace Pulp
             {
                 if (KindWords.TryGetValue(w, out Kind k)) { where.Add("kind=?"); args.Add((int)k); onlyKind = k; continue; }
                 if (w.Equals("is:pinned", StringComparison.OrdinalIgnoreCase)) { pinnedOnly = true; continue; }
-                where.Add("(text LIKE ? ESCAPE '\\' OR app LIKE ? ESCAPE '\\' OR original LIKE ? ESCAPE '\\')");
+                // Hidden items never match text/original search queries so masked content cannot leak via search
+                where.Add("((is_hidden=0 AND (text LIKE ? ESCAPE '\\' OR original LIKE ? ESCAPE '\\')) OR app LIKE ? ESCAPE '\\')");
                 string p = "%" + EscapeLike(w) + "%";
                 args.Add(p); args.Add(p); args.Add(p);
             }

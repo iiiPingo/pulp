@@ -28,6 +28,7 @@ namespace Pulp
 
         List<Item> rows = new List<Item>();
         readonly List<int> tops = new List<int>();
+        readonly HashSet<long> revealedIds = new HashSet<long>();
         int totalH, scrollY, sel, gen;
         // 120fps spring scrolling + auto-fading overlay scrollbar + gliding pills
         float scrollGoal;
@@ -470,12 +471,54 @@ namespace Pulp
         // restore: hand focus back to the window that was active before (Esc, hotkey again)
         public void HidePanel(bool restore = false)
         {
+            RemaskAll();
             if (!Visible) return;
             preview?.Dismiss(instant: true);
             SaveBounds();
             Hide();
             LastHidden = DateTime.Now;
             if (restore && app.ValidTarget(Target)) Native.SetForegroundWindow(Target);
+        }
+
+        // Hidden text items: masked by default; revealed inline until re-masked or Pulp hides/minimizes/closes
+        public bool IsRevealed(long id) => revealedIds.Contains(id);
+        public bool IsMasked(Item it) => it != null && it.IsHidden && !revealedIds.Contains(it.Id);
+
+        public void SetRevealed(long id, bool reveal)
+        {
+            if (reveal) revealedIds.Add(id);
+            else revealedIds.Remove(id);
+            Invalidate();
+        }
+
+        public void ToggleEye(Item it)
+        {
+            if (it == null || (it.Kind != Kind.Text && it.Kind != Kind.Link)) return;
+            if (!it.IsHidden)
+            {
+                revealedIds.Remove(it.Id);
+                app.SetHidden(it, true);
+            }
+            else
+            {
+                if (revealedIds.Contains(it.Id)) revealedIds.Remove(it.Id);
+                else revealedIds.Add(it.Id);
+                Invalidate();
+            }
+        }
+
+        public void StopHiding(Item it)
+        {
+            if (it == null) return;
+            revealedIds.Remove(it.Id);
+            if (it.IsHidden) app.SetHidden(it, false);
+        }
+
+        public void RemaskAll()
+        {
+            if (revealedIds.Count == 0) return;
+            revealedIds.Clear();
+            if (Visible) Invalidate();
         }
 
         // Keep on top (the button at the right of the filters): saved, applied at once
@@ -496,6 +539,7 @@ namespace Pulp
 
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
+            RemaskAll();
             // the close button just tucks Pulp back into the tray; Exit in the tray menu really quits
             if (!AllowClose && e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; HidePanel(true); return; }
             SaveBounds();
@@ -505,7 +549,8 @@ namespace Pulp
         protected override void OnResize(EventArgs e)
         {
             base.OnResize(e);
-            if (search == null || WindowState == FormWindowState.Minimized || ClientSize.Width <= 0 || ClientSize.Height <= 0) return;
+            if (WindowState == FormWindowState.Minimized) { RemaskAll(); return; }
+            if (search == null || ClientSize.Width <= 0 || ClientSize.Height <= 0) return;
             Relayout();
             ClampScroll();
             Invalidate();
@@ -542,6 +587,7 @@ namespace Pulp
             base.OnVisibleChanged(e);
             if (!Visible)
             {
+                RemaskAll();
                 preview?.Dismiss(instant: true);
                 sbHideTimer.Stop();
                 zoomNoteTimer.Stop();
@@ -983,14 +1029,17 @@ namespace Pulp
             }
             else
             {
-                // no box behind the icon, just the glyph
-                var ib = new Rectangle(x, r.Y + (r.Height - S(36)) / 2, S(36), S(36));
+                // no box behind the icon, just the crisp vector glyph (~20% larger for clarity)
+                var ib = new Rectangle(x, r.Y + (r.Height - S(38)) / 2, S(38), S(38));
                 string glyph = it.Kind == Kind.Link ? Theme.GLink : it.Kind == Kind.Files ? Theme.GFolder : Theme.GText;
-                Icons.Glyph(g, glyph, fIconRow, ib, it.Kind == Kind.Link ? Theme.AccentText : Theme.Sub);
-                x = ib.Right + S(16);
+                Icons.Draw(g, glyph, ib, it.Kind == Kind.Link ? Theme.AccentText : Theme.Sub, RowActionLayout.TypeIconPx(s));
+                x = ib.Right + S(14);
             }
 
-            // right side: actions on hover, pin marker otherwise
+            bool masked = IsMasked(it);
+            bool canHide = it.Kind == Kind.Text || it.Kind == Kind.Link;
+
+            // right side: actions on hover, pin/hidden cues otherwise
             int right = r.Right - S(10);
             if (hov)
             {
@@ -1000,37 +1049,86 @@ namespace Pulp
                     acts.Add(Tuple.Create(Theme.GCopy, "copy", (Action)(() => app.Use(it, false, true, IntPtr.Zero))));
                     acts.Add(Tuple.Create(Theme.GSave, "save", (Action)(() => app.SaveImageAs(it))));
                 }
-                if (it.Original != null)
+                if (it.Original != null && !masked)
                     acts.Add(Tuple.Create(Theme.GUndo, "orig", (Action)(() => app.CopyOriginal(it))));
+                if (canHide)
+                    acts.Add(Tuple.Create(masked ? Theme.GEye : (it.IsHidden ? Theme.GEyeOff : Theme.GEyeOff), "eye", (Action)(() => ToggleEye(it))));
                 acts.Add(Tuple.Create(it.Pinned ? Theme.GUnpin : Theme.GPin, "pin", (Action)(() => app.TogglePin(it))));
                 acts.Add(Tuple.Create(Theme.GDelete, "del", (Action)(() => app.DeleteItem(it))));
-                int bw = S(30), bx = right - bw * acts.Count, by = r.Y + (r.Height - bw) / 2;
-                foreach (var a in acts)
+
+                var rects = RowActionLayout.ComputeButtons(right, r.Y, r.Height, acts.Count, s);
+                float glyphPx = RowActionLayout.ActionIconPx(s);
+                for (int ai = 0; ai < acts.Count; ai++)
                 {
-                    var br = new Rectangle(bx, by, bw, bw);
+                    var a = acts[ai];
+                    var br = rects[ai];
                     string key = actPrefix + a.Item2;
-                    if (hover == key) Surface.FillAccentHover(g, br, S(8), 1.7f);
-                    // undo (a cleaned link), a set pin and whatever is under the mouse are in the accent colour
-                    Color c = hover == key || a.Item2 == "orig" || (a.Item2 == "pin" && it.Pinned) ? Theme.AccentText : Theme.Sub;
-                    Icons.Glyph(g, a.Item1, fIconSmall, br, c);
+                    bool isHov = hover == key;
+                    bool isDel = a.Item2 == "del";
+                    if (isHov)
+                    {
+                        if (isDel) Theme.Fill(g, br, Color.FromArgb(Theme.IsLight ? 36 : 42, Theme.Red), S(9));
+                        else Surface.FillAccentHover(g, br, S(9), 1.7f);
+                    }
+                    // Delete hover = Theme.Red; Pinned, Hidden/Revealed Eye, Undo, and hovered actions = Theme.AccentText
+                    Color c;
+                    if (isDel) c = isHov ? Theme.Red : Theme.Sub;
+                    else if (isHov || a.Item2 == "orig" || (a.Item2 == "pin" && it.Pinned) || (a.Item2 == "eye" && it.IsHidden))
+                        c = Theme.AccentText;
+                    else
+                        c = Theme.Sub;
+                    Icons.Draw(g, a.Item1, br, c, glyphPx);
                     AddHit(Rectangle.Intersect(br, clip), key, a.Item3, null, it);
-                    bx += bw;
                 }
-                right -= bw * acts.Count + S(4);
+                right = rects.Length > 0 ? rects[0].Left - S(6) : right;
             }
-            else if (it.Pinned)
+            else
             {
-                Icons.Glyph(g, Theme.GPinned, fIconSmall, new Rectangle(right - S(22), r.Y, S(22), r.Height), Theme.AccentText);
-                right -= S(26);
+                float cuePx = RowActionLayout.ActionIconPx(s) * 0.92f;
+                int cueW = S(24);
+                if (it.Pinned)
+                {
+                    Icons.Draw(g, Theme.GPinned, new Rectangle(right - cueW, r.Y, cueW, r.Height), Theme.AccentText, cuePx);
+                    right -= cueW + S(4);
+                }
+                if (it.IsHidden)
+                {
+                    Icons.Draw(g, masked ? Theme.GEyeOff : Theme.GEye, new Rectangle(right - cueW, r.Y, cueW, r.Height),
+                        masked ? Theme.Dim : Theme.AccentText, cuePx);
+                    right -= cueW + S(4);
+                }
             }
 
             // title + grey detail line, centred as a block in the row
             int titleH = S(24), metaH = S(20), gap = S(3);
             int ty = r.Y + (r.Height - (titleH + gap + metaH)) / 2;
-            MixedText.Draw(g, Title(it), Weight.SemiBold, TitlePt, s, new Rectangle(x, ty, right - x, titleH), Theme.Text);
-            var mr = new Rectangle(x, ty + titleH + gap, right - x, metaH);
+            int titleX = x;
+            string titleText = masked ? "••••••••••••" : Title(it);
+            Color titleColor = masked ? Theme.Sub : Theme.Text;
+
+            // Low-bloat quick win: tiny rounded color swatch next to single hex color clips (#RGB / #RRGGBB)
+            if (!masked && it.Kind == Kind.Text && RowHelpers.TryParseHexColor(it.Preview, out Color hexColor))
+            {
+                int sw = S(14);
+                var swRect = new RectangleF(titleX, ty + (titleH - sw) / 2f, sw, sw);
+                Theme.Fill(g, swRect, hexColor, S(4));
+                Color borderCol = Color.FromArgb(Theme.IsLight ? 60 : 75, Theme.IsLight ? Color.Black : Color.White);
+                Theme.Stroke(g, swRect, borderCol, S(4), Math.Max(1f, s));
+                titleX += sw + S(8);
+            }
+
+            MixedText.Draw(g, titleText, Weight.SemiBold, TitlePt, s, new Rectangle(titleX, ty, Math.Max(0, right - titleX), titleH), titleColor);
+            var mr = new Rectangle(x, ty + titleH + gap, Math.Max(0, right - x), metaH);
             string meta = Meta(it);
-            if (it.Original != null)
+            if (it.IsHidden)
+            {
+                string tag = masked ? "Hidden" : "Visible";
+                int tw = TextRenderer.MeasureText(g, tag, fMeta, Size.Empty, TextFormatFlags.NoPadding | TextFormatFlags.SingleLine).Width;
+                TextRenderer.DrawText(g, tag, fMeta, new Rectangle(mr.X, mr.Y, tw + S(2), mr.Height), masked ? Theme.Dim : Theme.AccentText, L);
+                mr = new Rectangle(mr.X + tw + S(2), mr.Y, Math.Max(0, mr.Width - tw - S(2)), mr.Height);
+                meta = "  ·  " + meta;
+            }
+            if (it.Original != null && !masked)
             {
                 // cleaned links get an accent tag; the undo button (hover) copies the original
                 const string tag = "cleaned";
@@ -1450,7 +1548,7 @@ namespace Pulp
             }, initial: scrollY);
         }
 
-        static string TipFor(string key, Item row)
+        string TipFor(string key, Item row)
         {
             if (key == null) return null;
             if (key == "menu") return "Menu";
@@ -1462,7 +1560,8 @@ namespace Pulp
             switch (key.Substring(i + 1))
             {
                 case "copy": return "Copy again";
-                case "save": return "Save as PNG";
+                case "save": return "Save image as...";
+                case "eye": return row != null && row.IsHidden ? (IsRevealed(row.Id) ? "Hide text" : "Unhide text") : "Hide text";
                 case "pin": return row != null && row.Pinned ? "Unpin" : "Pin";
                 case "del": return "Delete";
                 case "orig": return "Copy the original link (before cleaning)";
@@ -1513,6 +1612,63 @@ namespace Pulp
             int x = fallbackWorkArea.X + Math.Max(0, (fallbackWorkArea.Width - w) / 2);
             int y = fallbackWorkArea.Y + Math.Max(0, (fallbackWorkArea.Height - h) / 2);
             return new Rectangle(x, y, w, h);
+        }
+    }
+
+    // Pure row action button layout & icon sizing math (unit-tested at 100-150% DPI and 80-150% Zoom).
+    static class RowActionLayout
+    {
+        public static float ActionIconPx(float scale) => Math.Max(10f, 16.5f * scale);
+        public static float TypeIconPx(float scale) => Math.Max(12f, 21f * scale);
+        public static int ButtonSize(float scale) => Math.Max(18, (int)Math.Round(31 * scale));
+        public static int ButtonGap(float scale) => Math.Max(2, (int)Math.Round(4 * scale));
+
+        public static Rectangle[] ComputeButtons(int rightEdge, int rowY, int rowH, int count, float scale)
+        {
+            if (count <= 0) return new Rectangle[0];
+            int bw = ButtonSize(scale);
+            int gap = ButtonGap(scale);
+            int totalW = count * bw + (count - 1) * gap;
+            int bx = rightEdge - totalW;
+            int by = rowY + (rowH - bw) / 2;
+            var res = new Rectangle[count];
+            for (int i = 0; i < count; i++)
+            {
+                res[i] = new Rectangle(bx + i * (bw + gap), by, bw, bw);
+            }
+            return res;
+        }
+    }
+
+    // Pure helpers for hex color swatch detection & masked display logic (unit-tested).
+    static class RowHelpers
+    {
+        public static bool TryParseHexColor(string text, out Color color)
+        {
+            color = Color.Empty;
+            if (string.IsNullOrWhiteSpace(text)) return false;
+            string t = text.Trim();
+            if (t.Length != 4 && t.Length != 7) return false;
+            if (t[0] != '#') return false;
+            for (int i = 1; i < t.Length; i++)
+            {
+                char ch = t[i];
+                bool hex = (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F');
+                if (!hex) return false;
+            }
+            if (t.Length == 4)
+            {
+                int r = Convert.ToInt32(new string(t[1], 2), 16);
+                int g = Convert.ToInt32(new string(t[2], 2), 16);
+                int b = Convert.ToInt32(new string(t[3], 2), 16);
+                color = Color.FromArgb(255, r, g, b);
+                return true;
+            }
+            int rv = Convert.ToInt32(t.Substring(1, 2), 16);
+            int gv = Convert.ToInt32(t.Substring(3, 2), 16);
+            int bv = Convert.ToInt32(t.Substring(5, 2), 16);
+            color = Color.FromArgb(255, rv, gv, bv);
+            return true;
         }
     }
 
