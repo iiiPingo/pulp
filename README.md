@@ -1,27 +1,24 @@
 <p align="center"><img src="docs/logo.png" width="96" alt="Pulp logo"></p>
 <h1 align="center">Pulp</h1>
 <p align="center">Clipboard history and link cleaner for Windows.</p>
-<p align="center"><a href="../../releases/latest"><b>Download the latest release</b></a></p>
+<p align="center"><a href="../../releases/latest"><b>Download Pulp</b></a></p>
 
-## Features
+## What it does
 - Searchable history of text, links, files and images.
-- **Ctrl+Alt+V** opens it, Enter pastes, Shift+Enter pastes as plain text.
-- Filters and pins. Drag images out as `.png` files.
-- Link cleaner strips tracking parameters and unwraps redirect links, with undo.
+- Ctrl+Alt+V opens it. Enter pastes, Shift+Enter pastes as plain text.
+- Removes tracking from links, with undo.
 - Skips anything password managers mark as private.
-- Dark, OLED and Light themes, zoom and keep on top.
+
+## Requirements
+Windows 10 or 11.
 
 ## Install
-Get it from [Minibar](https://github.com/iiiPingo/minibar), or download the zip from [Releases](../../releases/latest), unzip it into its own folder and run `Pulp.exe`. If SmartScreen warns, click **More info > Run anyway** (the exe is unsigned).
+Get it from [Minibar](https://github.com/iiiPingo/minibar), or download the zip from [Releases](../../releases/latest), unzip it into its own folder and run `Pulp.exe`.
 
-Windows 10/11, nothing else to install. Release notes are on the [Releases](../../releases) page.
+If Windows SmartScreen warns, click **More info > Run anyway** (the app is not code-signed).
 
-## Build
-C# WinForms, .NET Framework 4.8. SQLite through Windows' built-in `winsqlite3.dll`, no packages.
-```
-cd src
-dotnet build -c Release
-```
+## Credits
+Inter, Noto Sans Arabic and Lexend fonts: SIL OFL 1.1.
 
 ## License
-PolyForm Noncommercial 1.0.0: free for non-commercial use. See `LICENSE`. Inter, Noto Sans Arabic, and Lexend are under the SIL Open Font License (`src/fonts/OFL.txt`).
+PolyForm Noncommercial 1.0.0: free for non-commercial use. See `LICENSE`.
